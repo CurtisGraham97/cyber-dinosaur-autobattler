@@ -1,2 +1,7 @@
 .godot/
-*.import
+__pycache__/
+*.blend1
+# Concept art and preview renders stay on this PC.
+assets/concept/*
+!assets/concept/.gdignore
+unused_assets/concept/

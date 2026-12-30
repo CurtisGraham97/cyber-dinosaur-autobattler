@@ -1,0 +1,80 @@
+# The campaign
+
+A run crosses one of three made-up worlds, alone or with a friend. Each world has seven continents, and each continent is a floor: seven rows of stops to pick a path through, then a sub-boss. Beating the last boss wins the run.
+
+| File in `scripts/run/` | Job |
+|---|---|
+| `campaign.gd` | The run: map generation, gold, army, shops, enemy strength, saving. **Most balance numbers are constants at the top** |
+| `world_atlas.gd` | The worlds: continents, their layout, order and bosses |
+| `objective.gd` | The five objectives and the boss fight: text, turn limits, rewards |
+| `mission.gd` | Rules of a battle with an objective. Extends `Match`, which 1v1 battles use unchanged |
+| `tech.gd` | Army-wide upgrades, and conditions that last until the next boss falls |
+| `mystery.gd` | The scenes at mystery stops: text, choices, odds and effects |
+| `campaign_screen.gd`, `world_map.gd`, `map_icons.gd`, `portraits.gd` | Screens between battles |
+| `mission_view.gd` | Objectives on the board |
+
+`battle.gd` runs every kind of battle. `mission` and `run` are null in a 1v1.
+
+## Rules worth knowing
+
+- Every path across a continent has seven stops. Two rows are a ranch beside a tech shop, open to every path: one after two or three stops, one just before the boss. The other five stops are fights or mysteries.
+- One in five of those is a mystery, at most one in a row and never in the first. It turns out to be a scene with choices (60%), a fight that pays 2 gold extra (30%) or a shop (10%). The chances are constants in `campaign.gd`.
+- A scene shows the odds of each choice. What comes of it is settled by the run's seed, so reloading doesn't change it. In co-op each player chooses for their own army.
+- A dino that falls comes back wounded (half flesh). If it falls again while wounded it is gone. Ranches heal for 1 gold; beating a boss heals everyone.
+- Losing a fight costs one of three lives and pays 3 gold. You move on, except from a boss, which has to be beaten.
+- Killing every enemy, reinforcements included, wins any fight.
+- A rocket that hits does half its damage to enemies next to the target too (`splash` in `gear.gd`).
+- A bomb goes with any other attachments. Once a battle it hits every enemy next to its dino, without a roll. Flyers drop it and fly on. Anything else goes up with it, for twice the damage, and counts as fallen. Bombs and splash never hurt your own side.
+- Every kind of dino has an ability of its own, and a Primal Implant that improves it, always in stock at tech shops. `scripts/ability.gd` lists them all with their numbers; the rules are in `match.gd`. In a dino's gear the implant is `implant`, with a single tier.
+- The run saves after every step on the map. Quitting during a fight restarts that fight.
+
+## The battle map
+
+`terrain.gd` generates it from a seed; its shape and lanes are constants at the top.
+
+- It is a hexagon, 13 hexes from the middle to each corner. The right half mirrors the left, so neither side has better ground.
+- Three lanes join the two sides. Between them are two walls, each made of cliffs, forest or water, with one or two gaps to cross at. Every map has both a forest and a water stretch and two of cliffs.
+- Only small dinos and flyers can go through forest, and water slows everything but aquatic dinos and flyers, so some walls are shortcuts for the right dino.
+- A step of more than 4 m (`MAX_CLIMB`) can't be walked, up or down. Flyers cross cliffs but can't stop on them. 
+- A cliff on the straight line between two dinos blocks shots, both ways and for flyers too. Forest and hills don't.
+- Every lane is checked to be open to the biggest dinos without getting wet. A map that isn't is thrown away and another is made.
+
+W, A, S and D move the view and the scroll wheel zooms towards the mouse. If a dino acts out of view, the view goes to it.
+
+## Changing a world
+
+Edit its entry in `world_atlas.gd`, then rebuild its coastline:
+
+```
+godot --headless --path . --script tools/build_worlds.gd -- ossara
+```
+
+Coasts come from the world's seed and stops from the continent's name, so changing only how stops are spread (`ROWS`, `STOP_JITTER`) leaves the coasts nearly as they were. Continents with a heading of 90 or -90 are turned on their side when seen up close.
+
+Rebuilding moves the stops, so runs already saved in that world will look different.
+
+## Co-op
+
+- Each player has their own army (up to 8 dinos), gold and shop stock. The route, lives and army-wide upgrades are shared.
+- Both have to agree on each stop and on a boss's upgrade, and both have to finish at a shop before you leave it.
+- In battle both armies are on the same side. When it is your side's turn, either player can act. Either can drive the convoy.
+- Enemies are 1.8 times as strong, and bosses have 1.7 times the health. Both players get the full reward.
+- The host's PC runs the game (`scripts/net/coop_game.gd`) and keeps the save, separate from the solo one. The guest only sends requests, and everything it receives is checked before use.
+- If the guest's connection drops, battles pause until they are back.
+
+Both players need the same version of the game. `Wire.VERSION` goes up when the rules or messages change, so older copies can't join.
+
+## Checks
+
+```
+godot --headless --path . --script tests/test_map.gd
+godot --headless --path . --script tests/test_bombs.gd
+godot --headless --path . --script tests/test_abilities.gd
+godot --headless --path . --script tests/test_campaign.gd
+godot --headless --path . --script tests/test_screens.gd
+godot --headless --path . --script tests/test_coop.gd -- --relay=ws://127.0.0.1:9471
+godot --headless --path . --script tests/simulate_runs.gd -- strike 1 3
+godot --headless --path . --script tests/simulate_runs.gd -- strike+herd 1 3
+```
+
+Don't run `test_campaign.gd` and `test_screens.gd` at the same time: they share a save file. `test_coop.gd` plays both sides of a co-op run on one PC with a stand-in for the relay. The simulations play whole runs with a simple bot, for judging difficulty.

@@ -1,0 +1,5 @@
+# Same line endings on every PC.
+* text=auto eol=lf
+*.glb binary
+*.blend binary
+*.res binary
