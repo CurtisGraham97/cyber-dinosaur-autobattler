@@ -24,7 +24,6 @@ func _run() -> void:
 
 
 func _test_shape() -> void:
-	_expect(Terrain.hexes().size() == 3 * Terrain.RADIUS * (Terrain.RADIUS + 1) + 1, "the map is a hexagon")
 	var on_map := Terrain.hexes().all(func(hex: Vector2i) -> bool:
 		return hex.x >= 0 and hex.x < Terrain.COLS and hex.y >= 0 and hex.y < Terrain.ROWS)
 	_expect(on_map, "and fits its rows and columns")
@@ -32,6 +31,23 @@ func _test_shape() -> void:
 		if Terrain.mirror(Terrain.mirror(hex)) != hex or not Terrain.mirror(hex) in Terrain.hexes():
 			_expect(false, "it mirrors")
 			return
+	# Maps differ in size and outline.
+	var sizes := {}
+	var outlines := {}
+	for p_seed in 20:
+		var land := Terrain.new()
+		land.generate(p_seed)
+		sizes[land.cells.size()] = true
+		outlines[land.cells.keys()] = true
+	_expect(outlines.size() == 20, "every map has its own outline")
+	_expect(sizes.keys().max() - sizes.keys().min() > 100, "some are much bigger than others: %s" % [sizes.keys()])
+	# A map from another computer has to have somewhere to stand.
+	var land := Terrain.new()
+	land.generate(1)
+	for hex: Vector2i in [Terrain.START, Terrain.mirror(Terrain.START), Terrain.MIDDLE]:
+		var bytes := land.to_bytes()
+		bytes[Terrain.hexes().find(hex) * 2] = Terrain.NOTHING
+		_expect(not Terrain.new().load_bytes(bytes), "no map without %s" % hex)
 
 
 func _test_map(p_seed: int) -> void:
@@ -40,8 +56,20 @@ func _test_map(p_seed: int) -> void:
 	var name := " on map %d" % p_seed
 	var fair := land.cells.keys().all(func(hex: Vector2i) -> bool:
 		var other := Terrain.mirror(hex)
-		return land.cells[hex] == land.cells[other] and land.heights[hex] == land.heights[other])
+		return land.cells[hex] == land.cells.get(other) and land.heights[hex] == land.heights.get(other))
 	_expect(fair, "both sides are the same" + name)
+	_expect(land.cells.keys().all(func(hex: Vector2i) -> bool: return land.cells.has(Terrain.mirror(hex))), "so is the outline" + name)
+	# The outer lanes are at least three hexes wide all the way along.
+	for lane in [0, 2]:
+		for x in range(6, 21):
+			var wide := land.lanes.keys().filter(func(hex: Vector2i) -> bool: return hex.x == x and land.lanes[hex] == lane).size()
+			_expect(wide >= 3, "lane %d is %d wide at %d%s" % [lane, wide, x, name])
+	for zone in [Terrain.PLAYER_COLS, Terrain.ENEMY_COLS]:
+		for player in 2:
+			var rows := Mission.rows_for(player, 2)
+			var seats := land.cells.keys().filter(func(hex: Vector2i) -> bool:
+				return hex.x >= zone.x and hex.x <= zone.y and hex.y >= rows.x and hex.y <= rows.y and land.is_open(hex))
+			_expect(seats.size() >= 20, "room for player %d: %d%s" % [player, seats.size(), name])
 	var again := Terrain.new()
 	_expect(again.load_bytes(land.to_bytes()) and again.cells == land.cells and again.heights == land.heights
 			and again.cut_off == land.cut_off, "it can be sent" + name)
@@ -218,7 +246,7 @@ func _test_camera() -> void:
 	board.pan(Vector2(-1e6, 0))
 	battle.instant = false
 	await battle._bring_into_view(battle.units[-1])
-	_expect(board.pan_to_see(battle.units[-1].figure.position) == Vector2.ZERO, "the view goes to who is acting")
+	_expect(board.way_to(battle.units[-1].figure.position).length() < Battle.FAR, "the view goes to who is acting")
 	battle.instant = true
 
 	battle.phase = Battle.Phase.MAP

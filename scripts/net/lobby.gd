@@ -21,6 +21,8 @@ var _back_button: Button
 var _continue_button: Button
 var _saved_label: Label
 var _seconds := 60
+# What each player gets for an army in a 1v1.
+var _gold := HostGame.GOLD
 var _code_entry := LineEdit.new()
 var _code_row := VBoxContainer.new()
 var _code_label: Label
@@ -73,17 +75,35 @@ func _build_menu() -> void:
 	_saved_label.offset_right = -18
 	Rig.button(coop, "Host a new campaign", _host_coop, false, false, 22).custom_minimum_size.y = 52
 
-	var duel := Rig.plate(_menu, Rect2(650, 112, 610, 320), 20.0)
+	var duel := Rig.plate(_menu, Rect2(650, 112, 610, 326), 18.0)
 	duel.add_theme_constant_override("separation", 8)
-	Rig.heading(duel, "1v1 battle", 46)
 	var sides := HBoxContainer.new()
-	sides.alignment = BoxContainer.ALIGNMENT_CENTER
 	duel.add_child(sides)
+	Rig.heading(sides, "1v1 battle", 46).size_flags_vertical = SIZE_SHRINK_CENTER
+	Rig.space(sides)
 	Rig.picture(sides, _portraits.dino_texture({"id": "ankylo", "gear": {"laser": 2, "armour": 3}}), Vector2(150, 66))
 	Rig.heading(sides, "VS", 34, Rig.GOLD).size_flags_vertical = SIZE_SHRINK_CENTER
 	# Facing the other one.
 	Rig.picture(sides, _portraits.dino_texture({"id": "spino", "gear": {}}), Vector2(150, 66)).flip_h = true
 	Rig.space(duel)
+	var purse := HBoxContainer.new()
+	purse.add_theme_constant_override("separation", 14)
+	duel.add_child(purse)
+	Rig.label(purse, "Gold for each army", 14, Rig.SOFT)
+	var slider := HSlider.new()
+	slider.min_value = HostGame.MIN_GOLD
+	slider.max_value = HostGame.MAX_GOLD
+	slider.step = HostGame.GOLD_STEP
+	slider.value = _gold
+	slider.size_flags_horizontal = SIZE_EXPAND_FILL
+	slider.size_flags_vertical = SIZE_SHRINK_CENTER
+	purse.add_child(slider)
+	var amount := Rig.heading(purse, str(_gold), 26, Rig.GOLD)
+	amount.custom_minimum_size.x = 44
+	amount.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	slider.value_changed.connect(func(value: float) -> void:
+		_gold = int(value)
+		amount.text = str(_gold))
 	Rig.label(duel, "Time to act with each dino", 14, Rig.SOFT)
 	var times := HBoxContainer.new()
 	times.add_theme_constant_override("separation", 8)
@@ -98,7 +118,7 @@ func _build_menu() -> void:
 		time.size_flags_horizontal = SIZE_EXPAND_FILL
 	Rig.button(duel, "Host a 1v1 battle", _host, true, false, 22)
 
-	var join := Rig.plate(_menu, Rect2(650, 446, 610, 230), 20.0)
+	var join := Rig.plate(_menu, Rect2(650, 450, 610, 224), 18.0)
 	join.add_theme_constant_override("separation", 8)
 	Rig.heading(join, "Join a friend", 40)
 	Rig.wrapped(join, "Enter the join code from your friend. It has 24 letters and numbers.", 15)
@@ -149,7 +169,7 @@ func _show_room(on: bool) -> void:
 
 func _host() -> void:
 	if _begin():
-		session.host(_name.text, _seconds)
+		session.host(_name.text, _seconds, _gold)
 		_show_code()
 
 

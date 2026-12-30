@@ -32,7 +32,7 @@ A run crosses one of three made-up worlds, alone or with a friend. Each world ha
 
 `terrain.gd` generates it from a seed; its shape and lanes are constants at the top.
 
-- It is a hexagon, 13 hexes from the middle to each corner. The right half mirrors the left, so neither side has better ground.
+- Every map has its own outline, up to 27 hexes long and 27 rows across: broad, pinched, tapered or with bays bitten out of the edges. The top and bottom lanes never get narrower than 4 rows. The right half mirrors the left, so neither side has better ground.
 - Three lanes join the two sides. Between them are two walls, each made of cliffs, forest or water, with one or two gaps to cross at. Every map has both a forest and a water stretch and two of cliffs.
 - Only small dinos and flyers can go through forest, and water slows everything but aquatic dinos and flyers, so some walls are shortcuts for the right dino.
 - A step of more than 4 m (`MAX_CLIMB`) can't be walked, up or down. Flyers cross cliffs but can't stop on them. 

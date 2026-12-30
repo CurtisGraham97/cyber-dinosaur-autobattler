@@ -5,7 +5,11 @@ extends HostedGame
 
 enum Stage { SETUP, PLAY, OVER }
 
-const BUDGET := 40
+# What each player gets to spend on an army: the usual amount, and what the host can pick from.
+const GOLD := 40
+const MIN_GOLD := 10
+const MAX_GOLD := 200
+const GOLD_STEP := 5
 # Added to each activation, for watching the one before.
 const GRACE := 4.0
 const MAX_TIMEOUTS := 3
@@ -16,6 +20,7 @@ const MAX_DROPS := 3
 var names: Array
 # Seconds for each activation; 0 for no limit.
 var seconds: int
+var budget: int
 var stage := Stage.SETUP
 var game: Match
 
@@ -30,9 +35,10 @@ var _timeouts := [0, 0]
 var _rematch := [false, false]
 
 
-func _init(host_name: String, guest_name: String, p_seconds: int) -> void:
+func _init(host_name: String, guest_name: String, p_seconds: int, p_budget := GOLD) -> void:
 	names = [host_name, guest_name]
 	seconds = p_seconds
+	budget = clampi(p_budget, MIN_GOLD, MAX_GOLD)
 
 
 # Start choosing armies on a new map.
@@ -113,7 +119,7 @@ func guest_returned() -> void:
 func _receive_army(side: int, entries: Array) -> void:
 	if stage != Stage.SETUP or paused or not _armies[side].is_empty():
 		return
-	if Match.check_army(entries, side, _terrain, BUDGET) != "":
+	if Match.check_army(entries, side, _terrain, budget) != "":
 		_notice(side, "bad_army")
 		return
 	_armies[side] = entries
@@ -175,7 +181,7 @@ func _finish(reason: String) -> void:
 
 
 func _send_setup(side: int) -> void:
-	outgoing.emit(side, {"type": "setup", "names": names, "terrain": _terrain.to_bytes(), "budget": BUDGET, "seconds": seconds})
+	outgoing.emit(side, {"type": "setup", "names": names, "terrain": _terrain.to_bytes(), "budget": budget, "seconds": seconds})
 
 
 func _send_start(side: int) -> void:

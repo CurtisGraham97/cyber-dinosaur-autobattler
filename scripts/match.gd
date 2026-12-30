@@ -62,6 +62,15 @@ func _init(p_terrain: Terrain, dice_seed: int) -> void:
 	_rng.seed = dice_seed
 
 
+# Where the dice have got to. Setting it makes them carry on from there.
+func dice() -> int:
+	return _rng.state
+
+
+func set_dice(state: int) -> void:
+	_rng.state = state
+
+
 func add(fighter: Fighter) -> void:
 	fighter.index = fighters.size()
 	fighters.append(fighter)

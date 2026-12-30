@@ -163,9 +163,13 @@ func _connect_players(start_hosting: Callable) -> void:
 # Leave from the menu. Unlike the real relay, a Godot socket forgets what it hasn't read once
 # it closes, so give the goodbye a moment to be passed on.
 func _leave(player: int) -> void:
+	await _say_goodbye(player)
+	games[player].screen.left.emit()
+
+
+func _say_goodbye(player: int) -> void:
 	games[player].lobby.session._send_sealed({"type": "bye"})
 	await _wait(0.5)
-	games[player].screen.left.emit()
 
 
 func _host_game() -> CoopGame:
@@ -344,12 +348,14 @@ func _drop_guest() -> void:
 
 # A 1v1 over the same connection.
 func _skirmish() -> void:
+	games[HOST].lobby._gold = 85
 	await _connect_players(func() -> void: games[HOST].lobby._host())
+	_expect(_all(func(b: Battle) -> bool: return b.gold == 85), "both players get the gold the host set")
 	_expect(_all(func(b: Battle) -> bool: return not b.coop and b.phase == Battle.Phase.PREP and b.my_side == b.me), "a 1v1 opens")
 	for b in games:
 		b._buy_dino("trex")
 		b._fit_gear("laser")
-		_expect(b.roster.size() == 1 and b.gold < HostGame.BUDGET, "1v1 armies are bought")
+		_expect(b.roster.size() == 1 and b.gold < 85, "1v1 armies are bought")
 		b._on_fight_pressed()
 	await _until(func() -> bool: return _all(func(b: Battle) -> bool: return b.phase == Battle.Phase.BATTLE), "the 1v1 starts")
 	await _until(func() -> bool: return games.any(func(b: Battle) -> bool: return not b.busy), "someone has the first turn")
@@ -361,8 +367,25 @@ func _skirmish() -> void:
 	games[GUEST]._tell({"type": "resign"})
 	await _until(func() -> bool: return _all(func(b: Battle) -> bool: return b.phase == Battle.Phase.OVER), "and ends")
 	_expect(games[HOST].status_label.text.ends_with("You win!"), "the other player wins")
-	await _leave(HOST)
+	# Leave by the Escape menu. The result is showing, so there is nothing to lose.
+	games[HOST].menu.toggle()
+	_expect(not paused and not games[HOST].menu._save_button.visible, "an online game goes on under the menu")
+	await _say_goodbye(HOST)
+	games[HOST].menu._menu_button.pressed.emit()
 	await _until(func() -> bool: return _all(func(b: Battle) -> bool: return b.online == null), "the 1v1 closes")
+	_expect(games[HOST].screen.at_title and not games[HOST].lobby.visible and not games[HOST].menu.is_open(), "whoever left is at the title")
+	_expect(games[GUEST].lobby.visible, "and the other is told why")
+
+	# In the middle of a battle it asks twice.
+	await _connect_players(func() -> void: games[HOST].lobby._host())
+	games[GUEST].menu.toggle()
+	games[GUEST].menu._menu_button.pressed.emit()
+	await _wait(0.3)
+	_expect(games[GUEST].online != null, "leaving asks first")
+	await _say_goodbye(GUEST)
+	games[GUEST].menu._menu_button.pressed.emit()
+	await _until(func() -> bool: return _all(func(b: Battle) -> bool: return b.online == null), "leaving from the menu ends it")
+	_expect(games[GUEST].screen.at_title and not games[GUEST].lobby.visible, "the guest is at the title")
 
 
 # Straight to the host, as a modified game could.

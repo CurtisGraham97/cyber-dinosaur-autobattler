@@ -72,7 +72,7 @@ func _init(p_terrain: Terrain, dice_seed: int, p_objective: String) -> void:
 
 # The nearest dry, open hex with room around it.
 func _good_ground(wanted: Vector2i) -> Vector2i:
-	var best := wanted
+	var best := Terrain.MIDDLE
 	var best_score := INF
 	for hex: Vector2i in terrain.cells:
 		if not terrain.is_open(hex) or hex in sites:
@@ -94,7 +94,7 @@ func deploy(wave: Array[Dictionary], depth: int, placing_seed: int) -> Array[Dic
 	var placed: Array[Dictionary] = []
 	var late := []
 	var taken := {}
-	var ground := Terrain.hexes().filter(func(hex: Vector2i) -> bool: return hex.x >= ENEMY_START_COLS.x and hex.x <= ENEMY_START_COLS.y)
+	var ground := terrain.cells.keys().filter(func(hex: Vector2i) -> bool: return hex.x >= ENEMY_START_COLS.x and hex.x <= ENEMY_START_COLS.y)
 	var posts: Array = sites if objective in ["demolition", "rescue"] else []
 	for entry in wave:
 		if entry.get("late", false):

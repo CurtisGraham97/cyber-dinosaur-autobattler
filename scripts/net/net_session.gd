@@ -34,6 +34,7 @@ var code := ""
 
 var _name := ""
 var _seconds := 0
+var _budget := HostGame.GOLD
 var _code_bytes: PackedByteArray
 # Tells the relay, and the host, that a new connection is the same player coming back.
 var _id := Crypto.new().generate_random_bytes(Wire.ID_BYTES)
@@ -67,9 +68,10 @@ static func relay_url() -> String:
 	return RELAY
 
 
-func host(player_name: String, seconds: int) -> void:
+func host(player_name: String, seconds: int, budget := HostGame.GOLD) -> void:
 	is_host = true
 	_seconds = seconds
+	_budget = budget
 	_start(player_name, SecureLink.new_code())
 
 
@@ -119,7 +121,7 @@ func answer(accept: bool) -> void:
 		status_changed.emit("Waiting for a friend to join.")
 		return
 	_guest_id = guest["id"]
-	_game = CoopGame.new(_name, guest["name"], _saved) if _coop else HostGame.new(_name, guest["name"], _seconds)
+	_game = CoopGame.new(_name, guest["name"], _saved) if _coop else HostGame.new(_name, guest["name"], _seconds, _budget)
 	_game.outgoing.connect(_on_outgoing)
 	_game.begin()
 

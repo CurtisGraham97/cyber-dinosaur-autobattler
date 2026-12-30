@@ -25,6 +25,8 @@ const STARTERS := {
 }
 const SAVE := "user://campaign.save"
 const COOP_SAVE := "user://coop.save"
+# A solo fight left part-way through; see save_fight.
+const FIGHT_SAVE := "user://fight.save"
 const SAVE_VERSION := 3
 # Stops that are visited rather than fought at.
 const VISITS := ["ranch", "tech", "event"]
@@ -314,6 +316,8 @@ func reward(p_continent: int, p_stop: Dictionary) -> int:
 func finish_fight(victory: bool, fallen: Array) -> Dictionary:
 	var result := {"victory": victory, "gold": 0, "wounded": [], "dead": [], "boss": stop()["kind"] == "boss",
 			"continent": land()["name"]}
+	if saves and players == 1:
+		erase_save(FIGHT_SAVE)
 	var kept: Array[Dictionary] = []
 	for i in roster.size():
 		var dino := roster[i]
@@ -813,21 +817,59 @@ static func is_result(result: Dictionary) -> bool:
 			and fallen.call(result.get("wounded")) and fallen.call(result.get("dead"))
 
 
-func save() -> void:
+# Returns whether it worked.
+func save() -> bool:
 	if not saves:
-		return
+		return false
 	var path := SAVE if players == 1 else COOP_SAVE
 	if won or lost:
-		erase_save(path)
-		return
-	var file := FileAccess.open(path, FileAccess.WRITE)
-	if file != null:
-		file.store_var(to_data())
+		return erase_save(path)
+	return _write(path, to_data())
 
 
-static func erase_save(path := SAVE) -> void:
-	if FileAccess.file_exists(path):
-		DirAccess.remove_absolute(path)
+# Written beside the old save first, so that a full disk can't spoil it.
+static func _write(path: String, data: Dictionary) -> bool:
+	var file := FileAccess.open(path + ".new", FileAccess.WRITE)
+	if file == null:
+		return false
+	var written := file.store_var(data) and file.get_error() == OK
+	file.close()
+	return written and FileAccess.get_file_as_bytes(path + ".new") == _packed(data) and DirAccess.rename_absolute(path + ".new", path) == OK
+
+
+# How store_var writes something: its length, then the thing itself.
+static func _packed(data: Dictionary) -> PackedByteArray:
+	var bytes := var_to_bytes(data)
+	var out := PackedByteArray()
+	out.resize(4)
+	out.encode_u32(0, bytes.size())
+	return out + bytes
+
+
+# Save the run with the fight it is in: a state from Match.to_state, and the dice, so that
+# loading doesn't give another try at the same rolls.
+func save_fight(fight_state: Dictionary, dice: int) -> bool:
+	return save() and _write(FIGHT_SAVE, {"rules": Wire.rules_hash(), "stop": _stop_key(), "state": fight_state, "dice": dice})
+
+
+# The fight saved at this stop as {state, dice}, or empty if there is none.
+func saved_fight() -> Dictionary:
+	if not saves or players != 1 or not FileAccess.file_exists(FIGHT_SAVE):
+		return {}
+	var held: Variant = FileAccess.open(FIGHT_SAVE, FileAccess.READ).get_var()
+	if not held is Dictionary or held.get("rules") != Wire.rules_hash() or held.get("stop") != _stop_key() \
+			or not held.get("state") is Dictionary or not held.get("dice") is int:
+		return {}
+	return held
+
+
+# Tells this fight from any other, a second try at the same stop included.
+func _stop_key() -> Array:
+	return [world_id, world_seed, continent, row, lane, lives, fights_won]
+
+
+static func erase_save(path := SAVE) -> bool:
+	return not FileAccess.file_exists(path) or DirAccess.remove_absolute(path) == OK
 
 
 # The saved run, or null if there is none that this version can read.

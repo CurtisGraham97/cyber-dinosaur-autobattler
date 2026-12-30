@@ -18,6 +18,8 @@ const EDGE := 20.0
 const FOOTER := 602.0
 
 var run: Campaign
+# Whether the title is showing.
+var at_title := false
 
 var portraits := Portraits.new()
 
@@ -89,6 +91,7 @@ func _process(_delta: float) -> void:
 
 func _open(page: Control) -> void:
 	show()
+	at_title = false
 	_place_notice(Vector2(EDGE, 686), HORIZONTAL_ALIGNMENT_LEFT)
 	_map_page.visible = page == _map_page
 	_page.visible = page == _page
@@ -112,6 +115,8 @@ func show_title(message := "") -> void:
 	_result = {}
 	set_notice("")
 	_open(_page)
+	at_title = true
+	run = null
 	Rig.backdrop(_page)
 	_show_star("trex", {"rockets": 3, "armour": 2, "shield": 2})
 
@@ -224,6 +229,7 @@ func _start(starter: String) -> void:
 # Carry on from wherever the save was made.
 func _resume(saved: Campaign) -> void:
 	run = saved
+	at_title = false
 	if not run.spoils.is_empty():
 		_show_spoils({})
 	elif run.state == Campaign.AT:

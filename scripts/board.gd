@@ -1,7 +1,7 @@
 class_name Board
 extends Node3D
-# Shows the terrain in 3D and converts between the ground and the screen. The camera slides
-# and zooms but never turns, and has no perspective, so that conversion is simple maths
+# Shows the terrain in 3D and converts between the ground and the screen. The camera slides,
+# zooms and turns, but has no perspective, so that conversion is simple maths
 # (see `project`).
 # World axes: x and z are ground metres, y is height.
 
@@ -16,12 +16,11 @@ const TILE_DEPTH := 5.0
 const SCREEN := Vector2(1280, 720)
 # The part of the screen the map is fitted to when zoomed right out, clear of the HUD.
 const MAP_AREA := Rect2(15, 110, 1250, 485)
-# Camera angles in degrees: how far it is turned, and how steeply it looks down.
+# Camera angles in degrees: how far it is turned at first, and how steeply it looks down.
 const YAW := 15.0
 const PITCH := 45.0
 const MAX_ZOOM := 24.0  # In pixels per metre. The other limit is the whole map.
 const OPEN_ZOOM := 1.4  # How much closer than the whole map a battle opens.
-const MARGIN := 12.0  # How far past the edge of the map the view can go, in metres.
 const PLAYER_COLOR := Color(0.2, 0.8, 1.0)
 const ENEMY_COLOR := Color(1.0, 0.3, 0.3)
 const NO_HEX := Vector2i(-99, -99)
@@ -33,10 +32,17 @@ var effects := Effects.new()
 # The world point at the middle of the screen, and the zoom in pixels per metre.
 var focus := Vector3.ZERO
 var zoom := 9.0
+# How far the camera is turned, in degrees.
+var yaw := YAW
 
 # On the plane the camera looks at, in metres right and down: the map, and the view's middle.
 var _bounds := Rect2()
 var _centre := Vector2.ZERO
+# The corners of every tile, for measuring the map.
+var _corners := PackedVector3Array()
+# What the view turns around, or INF to find it again. Kept while turning, as something tall can
+# come in front of it.
+var _pivot := Vector3.INF
 
 var _meshes := {}
 var _tiles := Node3D.new()
@@ -51,7 +57,6 @@ func _ready() -> void:
 		_meshes[type] = _load_mesh(TILES[type])
 
 	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
-	camera.rotation_degrees = Vector3(-PITCH, -YAW, 0)
 	camera.far = 500.0
 	add_child(camera)
 
@@ -234,11 +239,17 @@ func ground_at(screen_pos: Vector2, height: float) -> Vector3:
 	return point - view.z * ((point.y - height) / view.z.y)
 
 
-# The hex drawn at a screen position, or NO_HEX. Works down from the highest level, as
-# that is the order the line of sight passes through them.
+# The hex drawn at a screen position, or NO_HEX.
 func pick(screen_pos: Vector2) -> Vector2i:
+	return _first_hex(ground_at(screen_pos, 0.0))
+
+
+# The hex that the line of sight to a point on the ground meets, or NO_HEX. Works down from
+# the highest level, as that is the order it passes through them.
+func _first_hex(ground: Vector3) -> Vector2i:
+	var view := camera.basis.z
 	for height in range(Terrain.MAX_HEIGHT, -1, -1):
-		var point := ground_at(screen_pos, height)
+		var point := ground + view * (height / view.y)
 		var hex := Hex.from_point(Vector2(point.x, point.z))
 		if terrain.heights.get(hex, -1) >= height:
 			return hex
@@ -247,6 +258,7 @@ func pick(screen_pos: Vector2) -> Vector2i:
 
 # Slide the view by a number of pixels.
 func pan(pixels: Vector2) -> void:
+	_pivot = Vector3.INF
 	_centre += pixels / zoom
 	_aim()
 
@@ -256,44 +268,95 @@ func zoom_at(screen_pos: Vector2, factor: float) -> void:
 	var from_middle := screen_pos - MAP_AREA.get_center()
 	var under := _centre + from_middle / zoom
 	zoom = clampf(zoom * factor, _whole_map_zoom(), MAX_ZOOM)
+	_pivot = Vector3.INF
 	_centre = under - from_middle / zoom
 	_aim()
 
 
-# How far to pan, in pixels, to bring a world point to the middle; zero if it is in view.
-func pan_to_see(point: Vector3) -> Vector2:
-	var seen := project(point)
-	return Vector2.ZERO if MAP_AREA.has_point(seen) else seen - MAP_AREA.get_center()
+# Turn the view by some degrees, around the ground in the middle of it.
+func turn(degrees: float) -> void:
+	var middle := MAP_AREA.get_center()
+	if _pivot == Vector3.INF:
+		_pivot = ground_at(middle, terrain.heights.get(pick(middle), 0))
+	yaw = wrapf(yaw + degrees, 0.0, 360.0)
+	_measure()
+	zoom = clampf(zoom, _whole_map_zoom(), MAX_ZOOM)
+	_centre = _on_plane(_pivot)
+	_aim()
+
+
+# How far to pan, in pixels, to bring a world point to the middle, or as near as the view goes.
+func way_to(point: Vector3) -> Vector2:
+	return (_within_limits(_on_plane(point)) - _centre) * zoom
 
 
 func _whole_map_zoom() -> float:
 	return minf(MAP_AREA.size.x / _bounds.size.x, MAP_AREA.size.y / _bounds.size.y)
 
 
-# Find how big the map is, and show the middle of it.
+# Show the middle of a new map, from the usual side.
 func _fit_camera() -> void:
-	_bounds = Rect2(_on_plane(hex_top(Terrain.MIDDLE)), Vector2.ZERO)
+	_corners.clear()
 	for hex in terrain.cells:
 		for corner in Hex.corners(hex):
-			_bounds = _bounds.expand(_on_plane(at(corner, terrain.heights[hex])))
+			_corners.append(at(corner, terrain.heights[hex]))
+	yaw = YAW
+	_pivot = Vector3.INF
+	_measure()
 	zoom = _whole_map_zoom() * OPEN_ZOOM
 	_centre = _bounds.get_center()
 	_aim()
+
+
+# Point the camera the way it is turned, and find how big the map is from there.
+func _measure() -> void:
+	camera.rotation_degrees = Vector3(-PITCH, -yaw, 0)
+	var seen := camera.basis.inverse() * _corners[0]
+	var least := Vector2(seen.x, -seen.y)
+	var most := least
+	for point: Vector3 in Transform3D(camera.basis.inverse(), Vector3.ZERO) * _corners:
+		least = least.min(Vector2(point.x, -point.y))
+		most = most.max(Vector2(point.x, -point.y))
+	_bounds = Rect2(least, most - least)
 
 
 func _on_plane(point: Vector3) -> Vector2:
 	return Vector2(camera.basis.x.dot(point), -camera.basis.y.dot(point))
 
 
-# Point the camera at _centre, first bringing that back if it is too far out. The closer the
-# view, the further it can go; with the whole map in view there is nowhere to go.
+# The closest place to a point that can be the middle of the view. From the zoom a battle opens
+# at, that is anywhere on the map; with the whole map in view it is only its middle.
+func _within_limits(point: Vector2) -> Vector2:
+	var share := clampf((zoom / _whole_map_zoom() - 1.0) / (OPEN_ZOOM - 1.0), 0.0, 1.0)
+	var furthest := _bounds.size / 2.0 * share
+	point = point.clamp(_bounds.get_center() - furthest, _bounds.get_center() + furthest)
+	if share < 1.0:
+		return point
+	# The map doesn't fill its bounds, so close up there could be nothing there to see.
+	var up := camera.basis.y
+	var view := camera.basis.z
+	var spot := camera.basis.x * point.x - up * point.y
+	if _first_hex(spot - view * (spot.y / view.y)) != NO_HEX:
+		return point
+	var best := point
+	var best_d := INF
+	for hex in terrain.cells:
+		var place := _on_plane(hex_top(hex))
+		var d := place.distance_squared_to(point)
+		if d < best_d:
+			best_d = d
+			best = place
+	return best
+
+
+# Point the camera at _centre, first bringing that back if it is too far out.
 func _aim() -> void:
-	var furthest := (_bounds.size / 2.0 + Vector2(MARGIN, MARGIN)) * (1.0 - _whole_map_zoom() / zoom)
-	_centre = _centre.clamp(_bounds.get_center() - furthest, _bounds.get_center() + furthest)
+	_centre = _within_limits(_centre)
 	var middle := _centre + (SCREEN / 2.0 - MAP_AREA.get_center()) / zoom
 	focus = camera.basis.x * middle.x - camera.basis.y * middle.y
 	camera.size = SCREEN.y / zoom
 	camera.position = focus + camera.basis.z * 200.0
+
 
 # Rock under a hex at the edge of the map or on a cliff, so it doesn't float.
 func _foundation(hex: Vector2i, turn: Basis) -> Array:

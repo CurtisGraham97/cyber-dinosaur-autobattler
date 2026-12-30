@@ -1,5 +1,5 @@
 class_name Sound
-extends CanvasLayer
+extends Node
 # Plays the music and sound effects, and holds the volume settings. Battle adds one of
 # these before anything else, so that it hears about every button. The files in
 # assets/audio are made by assets/audio/source/make_audio.py.
@@ -30,7 +30,6 @@ var volumes := {"Music": 0.7, "Sounds": 0.8}
 var _effects := AudioStreamPlayer.new()
 var _track := ""
 var _player: AudioStreamPlayer
-var _panel := PanelContainer.new()
 
 
 func _enter_tree() -> void:
@@ -45,7 +44,8 @@ func _exit_tree() -> void:
 
 
 func _ready() -> void:
-	layer = 10
+	# Music goes on while the game is paused.
+	process_mode = PROCESS_MODE_ALWAYS
 	var file := ConfigFile.new()
 	file.load(SETTINGS)
 	for bus: String in BUSES:
@@ -59,45 +59,27 @@ func _ready() -> void:
 	_effects.bus = "Sounds"
 	add_child(_effects)
 	_effects.play()
-	_build_settings()
 
 
-func _build_settings() -> void:
-	var button := Button.new()
-	button.text = "Sound"
-	button.position = Vector2(1196, 684)
-	button.custom_minimum_size = Vector2(72, 28)
-	button.theme = Rig.theme()
-	button.theme_type_variation = Rig.SMALL
-	button.focus_mode = Control.FOCUS_NONE
-	button.pressed.connect(func() -> void: _panel.visible = not _panel.visible)
-	add_child(button)
-	_panel.position = Vector2(1000, 570)
-	_panel.theme = Rig.theme()
-	_panel.add_theme_stylebox_override("panel", Rig.plate_style(Vector2(16, 14)))
-	_panel.visible = false
-	add_child(_panel)
-	var rows := VBoxContainer.new()
-	_panel.add_child(rows)
+# A row with a slider for each volume.
+static func add_sliders(parent: Node) -> void:
 	for bus: String in BUSES:
 		var row := HBoxContainer.new()
-		rows.add_child(row)
-		var label := Label.new()
-		label.text = bus
-		label.custom_minimum_size.x = 70
-		row.add_child(label)
+		row.add_theme_constant_override("separation", 12)
+		parent.add_child(row)
+		Rig.heading(row, bus, 20).custom_minimum_size.x = 80
 		var slider := HSlider.new()
 		slider.max_value = 1.0
 		slider.step = 0.05
-		slider.value = volumes[bus]
-		slider.custom_minimum_size = Vector2(150, 32)
+		slider.value = _me.volumes[bus]
+		slider.custom_minimum_size.y = 32
+		slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		slider.focus_mode = Control.FOCUS_NONE
-		slider.value_changed.connect(func(value: float) -> void: _set_volume(bus, value))
+		slider.value_changed.connect(func(value: float) -> void: _me._set_volume(bus, value))
 		slider.drag_ended.connect(func(_changed: bool) -> void:
 			play("click")
-			_save())
+			_me._save())
 		row.add_child(slider)
-
 
 func _set_volume(bus: String, value: float) -> void:
 	volumes[bus] = value

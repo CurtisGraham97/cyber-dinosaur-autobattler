@@ -40,7 +40,7 @@ func shoot(u: Unit, target: Unit, hit: bool, kind := "") -> void:
 		for i in from.size():
 			var off: Vector3 = Vector3(randf_range(-1, 1), randf_range(-0.5, 0.5) if hit else 0.0, randf_range(-1, 1)) * how["scatter"]
 			_fly(kind, tier, from[i], to + off, time, volley * how["gap"] + i * how["gap"] * 0.5, hit, ground, volley == 0 and i == 0)
-	await get_tree().create_timer(time).timeout
+	await get_tree().create_timer(time, false).timeout
 
 
 # Where shots leave a dino: the end of each gun, or its mouth.

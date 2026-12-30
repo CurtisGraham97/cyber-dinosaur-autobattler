@@ -10,11 +10,13 @@ extends Node2D
 # looking at the result.
 enum Phase { PREP, BATTLE, OVER, WAITING, MAP }
 
-# The camera: pixels a second, how much each click of the wheel zooms, and how long it takes
-# to go to a dino that acts out of view.
+# The camera: pixels and degrees a second, how much each click of the wheel zooms, how fast it
+# closes in on a dino, and how many pixels off that dino can be when it starts to act.
 const PAN_SPEED := 900.0
 const ZOOM_STEP := 1.15
-const GLIDE_TIME := 0.35
+const TURN_SPEED := 110.0
+const GLIDE := 9.0
+const FAR := 60.0
 const CLOSE_UP := 9.0  # Pixels per metre from which there is room to name weapons.
 
 const PREP_HINT := "Click a dino for attachments, drag to move, right-click to sell."
@@ -55,6 +57,8 @@ var units: Array[Unit] = []
 var phase := Phase.MAP
 # Gold to spend on an online army. Solo gold is in the campaign.
 var gold := 0
+# How much both players started with.
+var _budget := 0
 
 # The campaign, and the battle being deployed for or fought in it. Both null in a 1v1. In
 # co-op they are copies of the host's.
@@ -72,6 +76,15 @@ var inspected := -1
 var busy := false
 # Skips all playback; for tests.
 var instant := false
+# The dino the camera is going to, or null; and whether to stay on it once there.
+var _watched: Unit
+var _watch_on := false
+# The solo battle when the player last had a decision to make, as {state, dice}, for saving.
+var _checkpoint := {}
+# Dropping out of a solo battle: skip whatever is still playing.
+var _leaving := false
+# Going back to the title rather than the lobby once an online game has closed.
+var _skip_lobby := false
 
 # The online game being played, or null.
 var online: NetSession
@@ -124,6 +137,7 @@ var panel_hint: Label
 var clock_label: Label
 var screen := CampaignScreen.new()
 var lobby := Lobby.new()
+var menu := PauseMenu.new()
 
 
 func _ready() -> void:
@@ -166,7 +180,7 @@ func _build_ui() -> void:
 	panel_hint.position = Vector2(24, 646)
 	panel_hint.theme = Rig.theme()
 
-	var camera_label := Rig.label(ui, "W A S D: move the view    Scroll wheel: zoom", 13, Rig.SOFT)
+	var camera_label := Rig.label(ui, "W A S D: move the view    Q E: turn it    Scroll wheel: zoom    Esc: menu", 13, Rig.SOFT)
 	camera_label.theme = Rig.theme()
 	camera_label.position = Vector2(20, 570)
 	# The map is behind it.
@@ -232,6 +246,11 @@ func _build_ui() -> void:
 	ui.add_child(screen)
 	ui.add_child(lobby)
 	lobby.session_started.connect(_on_session_started)
+	add_child(menu)
+	menu.toggled.connect(_on_menu_toggled)
+	menu.save_asked.connect(func() -> void: menu.say("Saved." if _save() else "It couldn't be saved. Is the disk full?"))
+	menu.menu_asked.connect(_exit_to_menu)
+	menu.desktop_asked.connect(_exit_to_desktop)
 
 
 func _add_plate(ui: Node, padding: Vector2) -> PanelContainer:
@@ -423,11 +442,11 @@ func _put_on_screen(u: Unit) -> void:
 
 
 func _can_move_camera() -> bool:
-	return phase != Phase.MAP and board.visible and not lobby.visible
+	return phase != Phase.MAP and board.visible and not lobby.visible and not menu.is_open()
 
 
-# Slide the view while W, A, S or D is held. Goes by where the keys are, not their letters,
-# so that it works on every keyboard layout.
+# Slide the view while W, A, S or D is held, and turn it with Q and E. Goes by where the keys
+# are, not their letters, so that it works on every keyboard layout.
 func _pan_with_keys(delta: float) -> void:
 	if not _can_move_camera():
 		return
@@ -435,7 +454,12 @@ func _pan_with_keys(delta: float) -> void:
 			int(Input.is_physical_key_pressed(KEY_D)) - int(Input.is_physical_key_pressed(KEY_A)),
 			int(Input.is_physical_key_pressed(KEY_S)) - int(Input.is_physical_key_pressed(KEY_W)))
 	if way != Vector2.ZERO:
+		# The player would rather look somewhere else.
+		_watched = null
 		_move_camera(board.pan.bind(way.normalized() * PAN_SPEED * delta), get_local_mouse_position())
+	var turning := int(Input.is_physical_key_pressed(KEY_E)) - int(Input.is_physical_key_pressed(KEY_Q))
+	if turning != 0:
+		_move_camera(board.turn.bind(turning * TURN_SPEED * delta), get_local_mouse_position())
 
 
 # Change the view, and bring everything drawn over it along.
@@ -450,17 +474,29 @@ func _move_camera(change: Callable, mouse: Vector2) -> void:
 	_show_hex_info(mouse)
 
 
-# If a dino is out of view, go to it.
-func _bring_into_view(u: Unit) -> void:
-	var way := board.pan_to_see(u.figure.position)
-	if instant or way == Vector2.ZERO:
+# Glide towards the dino being watched.
+func _follow(delta: float) -> void:
+	if not is_instance_valid(_watched) or not _can_move_camera():
 		return
-	var done := [0.0]
-	var glide := create_tween()
-	glide.tween_method(func(t: float) -> void:
-		_move_camera(board.pan.bind(way * (t - done[0])), get_local_mouse_position())
-		done[0] = t, 0.0, 1.0, GLIDE_TIME).set_trans(Tween.TRANS_SINE)
-	await glide.finished
+	var way := board.way_to(_watched.figure.position)
+	if way.length() >= 1.0:
+		_move_camera(board.pan.bind(way * (1.0 - exp(-GLIDE * delta))), get_local_mouse_position())
+	elif not _watch_on:
+		_watched = null
+
+
+# Bring a dino to the middle of the view.
+func _watch(u: Unit) -> void:
+	if not instant:
+		_watched = u
+
+
+# The same, and wait until it is about there.
+func _bring_into_view(u: Unit) -> void:
+	_watch(u)
+	var way := board.way_to(u.figure.position).length()
+	if way > FAR:
+		await _wait(log(way / FAR) / GLIDE + 0.05)
 
 
 # The empty hex closest to `wanted` that suits a dino, within a range of columns.
@@ -511,6 +547,21 @@ func _start_mission(p_run: Campaign) -> void:
 	var dice := RandomNumberGenerator.new()
 	dice.randomize()
 	_open_mission(dice.randi())
+	var held := run.saved_fight()
+	if not held.is_empty() and not _resume_fight(held):
+		_open_mission(dice.randi())
+
+
+# Take up a saved fight. Returns false if it doesn't fit, which spoils the mission.
+func _resume_fight(held: Dictionary) -> bool:
+	game = mission
+	for u in units:
+		game.add(u.fighter)
+	if not _begin_at({"state": held["state"], "seq": 0}):
+		return false
+	mission.set_dice(held["dice"])
+	_checkpoint = {"state": game.to_state().duplicate(true), "dice": held["dice"]}
+	return true
 
 
 # Lay out the current fight on `terrain`.
@@ -523,6 +574,7 @@ func _open_mission(dice_seed: int) -> void:
 	# In co-op the host has already done this.
 	if not coop:
 		mission.seat(roster, wave, 1)
+	_checkpoint = {}
 	mission_view = MissionView.new()
 	mission_view.setup(mission, board)
 	selected = {}
@@ -580,6 +632,7 @@ func _clear_units() -> void:
 		u.queue_free()
 	units.clear()
 	occupied.clear()
+	_watched = null
 	board.clear_blood()
 
 
@@ -646,6 +699,7 @@ func _on_fight_pressed() -> void:
 func _start_battle() -> void:
 	phase = Phase.BATTLE
 	chosen = -1
+	busy = true
 	game = mission
 	for u in units:
 		game.add(u.fighter)
@@ -709,6 +763,8 @@ func _battle_click(mouse: Vector2) -> void:
 		status_label.text = "Finish with %s first, or end its activation." % game.fighters[chosen].display_name
 		return
 	chosen = i
+	if chosen != -1:
+		_watch(units[chosen])
 	_show_options()
 
 
@@ -734,16 +790,24 @@ func _continue() -> void:
 	busy = true
 	chosen = -1
 	_show_options()
-	while game.winner == Match.PLAYING and game.side == 1:
+	while game.winner == Match.PLAYING and game.side == 1 and not _leaving:
 		for command in Ai.choose(mission):
 			await _play(game.apply(command, 1))
-	if game.winner == Match.PLAYING:
-		busy = false
-		chosen = game.active
-		_show_options()
-	else:
+			if _leaving:
+				break
+	if game.winner != Match.PLAYING:
 		await _wait(PAUSE * 2.0)
 		_end_mission()
+	elif not _leaving:
+		busy = false
+		chosen = game.active
+		_checkpoint = {"state": game.to_state().duplicate(true), "dice": game.dice()}
+		_show_options()
+	if _leaving:
+		_leaving = false
+		instant = false
+		Engine.time_scale = 1.0
+		_go_to_title()
 
 
 # Show what the chosen dino can do, or which dinos can still act.
@@ -962,6 +1026,8 @@ func _on_bomb_pressed() -> void:
 # Play back what happened in the rules.
 func _play(events: Array) -> void:
 	for event in events:
+		if _leaving:
+			return
 		if event["type"] in ["moved", "attacked", "bombed", "bristled", "healed", "devoured", "pounced", "spat"]:
 			await _bring_into_view(units[event["unit"]])
 		match event["type"]:
@@ -1002,6 +1068,7 @@ func _play(events: Array) -> void:
 func _play_move(u: Unit, path: Array) -> void:
 	if not instant:
 		u.figure.play("walk")
+		_watch_on = true
 		for i in path.size() - 1:
 			var from := Hex.center(path[i])
 			var to := Hex.center(path[i + 1])
@@ -1011,6 +1078,7 @@ func _play_move(u: Unit, path: Array) -> void:
 				_place(u, from.lerp(to, t), lerpf(terrain.heights[path[i]], terrain.heights[path[i + 1]], t)), 0.0, 1.0, STEP_TIME)
 			await step.finished
 			Sound.step(u.fighter)
+		_watch_on = false
 		u.figure.play("idle")
 	_place(u, Hex.center(path[-1]), terrain.heights[path[-1]])
 
@@ -1097,10 +1165,12 @@ func _play_pounce(u: Unit, path: Array) -> void:
 	if not instant:
 		Sound.play("miss", -4.0, 0.8)
 		u.figure.play("walk")
+		_watch_on = true
 		var leap := create_tween()
 		leap.tween_method(func(t: float) -> void:
 			_place(u, from.lerp(to, t), lerpf(terrain.heights[path[0]], terrain.heights[path[1]], t) + sin(t * PI) * 6.0), 0.0, 1.0, 0.45)
 		await leap.finished
+		_watch_on = false
 		u.figure.play("idle")
 	_place(u, to, terrain.heights[path[1]])
 
@@ -1227,7 +1297,8 @@ func _handle(message: Dictionary) -> bool:
 # Choose an army on the host's map.
 func _on_setup(message: Dictionary) -> bool:
 	var names: Array = message["names"]
-	if names.size() != 2 or not names.all(func(n: Variant) -> bool: return n is String):
+	if names.size() != 2 or not names.all(func(n: Variant) -> bool: return n is String) \
+			or message["budget"] < HostGame.MIN_GOLD or message["budget"] > HostGame.MAX_GOLD:
 		return false
 	# Coming back after a dropped connection: keep the army chosen so far.
 	var same_map: bool = online != null and phase in [Phase.PREP, Phase.WAITING] and terrain.to_bytes() == message["terrain"]
@@ -1245,8 +1316,9 @@ func _on_setup(message: Dictionary) -> bool:
 	lobby.hide()
 	phase = Phase.PREP
 	busy = false
+	_budget = message["budget"]
 	if not same_map:
-		gold = message["budget"]
+		gold = _budget
 		selected = {}
 		roster.clear()
 		wave.clear()
@@ -1264,7 +1336,7 @@ func _on_start(message: Dictionary) -> bool:
 	if online == null or coop or armies.size() != 2:
 		return false
 	for side in 2:
-		if Match.check_army(armies[side], side, terrain, HostGame.BUDGET) != "":
+		if Match.check_army(armies[side], side, terrain, _budget) != "":
 			return false
 	_clear_units()
 	game = Match.new(terrain, 0)
@@ -1457,10 +1529,86 @@ func _leave_online() -> void:
 	me = 0
 	busy = false
 	_go_to_title()
+	if _skip_lobby:
+		_skip_lobby = false
+		lobby.hide()
+
+
+# --- The Escape menu
+
+func _on_menu_toggled(on: bool) -> void:
+	_drop()
+	# An online game can't wait: the other player is still in it.
+	var connected := is_instance_valid(lobby.session) and not lobby.session.is_queued_for_deletion()
+	get_tree().paused = on and not connected
+	if not on:
+		return
+	var solo := _solo_run()
+	var note := ""
+	var risk := ""
+	if solo != null:
+		note = "Leaving saves your run too."
+	elif coop:
+		note = "The game goes on while this is open. The host's game saves itself at every stop."
+		risk = "Leaving ends the game for both of you. The host can carry on from the last stop later."
+	elif online != null:
+		note = "The game goes on while this is open."
+		risk = "Leaving ends the battle for both of you." if phase != Phase.OVER else ""
+	menu.offer(solo != null, online != null or lobby.visible or not screen.at_title, note, risk)
+
+
+# The run that is saved on this PC and being played, or null.
+func _solo_run() -> Campaign:
+	if online != null or screen.at_title:
+		return null
+	var now := screen.run if phase == Phase.MAP else run
+	return now if now != null and not now.won and not now.lost else null
+
+
+# Save the run, with the battle if one is being fought: from the player's last decision, if
+# something is still playing.
+func _save() -> bool:
+	if phase == Phase.BATTLE and not _checkpoint.is_empty():
+		return run.save_fight(_checkpoint["state"], _checkpoint["dice"])
+	return _solo_run().save()
+
+
+func _exit_to_menu() -> void:
+	# Better to stay than to lose the run.
+	if _solo_run() != null and _solo_run().saves and not _save():
+		menu.say("It couldn't be saved, so you are still here. Is the disk full?")
+		return
+	menu.toggle()
+	if is_instance_valid(lobby.session) and not lobby.session.is_queued_for_deletion():
+		_skip_lobby = online != null
+		lobby.session.leave()
+		if not _skip_lobby:
+			lobby.hide()
+	elif lobby.visible:
+		lobby.hide()
+	elif phase == Phase.BATTLE and busy:
+		# Let what is playing finish first, quickly.
+		_leaving = true
+		instant = true
+		Engine.time_scale = 10.0
+	else:
+		_go_to_title()
+
+
+func _exit_to_desktop() -> void:
+	if _solo_run() != null and _solo_run().saves and not _save():
+		menu.say("It couldn't be saved, so you are still here. Is the disk full?")
+		return
+	if is_instance_valid(lobby.session) and not lobby.session.is_queued_for_deletion():
+		# Give the goodbye time to go out.
+		lobby.session.leave()
+		await get_tree().create_timer(0.3).timeout
+	get_tree().quit()
 
 
 func _process(delta: float) -> void:
 	_pan_with_keys(delta)
+	_follow(delta)
 	time_left = maxf(time_left - delta, 0.0)
 	_update_stat_card()
 	if phase == Phase.BATTLE:
@@ -1474,7 +1622,7 @@ func _process(delta: float) -> void:
 
 func _wait(seconds: float) -> void:
 	if not instant:
-		await get_tree().create_timer(seconds).timeout
+		await get_tree().create_timer(seconds, false).timeout
 
 
 # The solo battle is over: see who fell, and go back to the campaign.

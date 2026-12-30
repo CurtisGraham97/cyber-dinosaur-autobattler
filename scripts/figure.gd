@@ -140,7 +140,7 @@ func leave_bones(time := SINK_TIME) -> void:
 
 func flash() -> void:
 	_body_material.emission_enabled = true
-	await get_tree().create_timer(0.12).timeout
+	await get_tree().create_timer(0.12, false).timeout
 	_body_material.emission_enabled = false
 
 
