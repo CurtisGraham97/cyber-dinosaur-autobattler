@@ -99,7 +99,7 @@ func _build_menu() -> void:
 	slider.size_flags_vertical = SIZE_SHRINK_CENTER
 	purse.add_child(slider)
 	var amount := Rig.heading(purse, str(_gold), 26, Rig.GOLD)
-	amount.custom_minimum_size.x = 44
+	amount.custom_minimum_size.x = 58
 	amount.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	slider.value_changed.connect(func(value: float) -> void:
 		_gold = int(value)

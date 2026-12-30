@@ -180,7 +180,7 @@ func _build_ui() -> void:
 	panel_hint.position = Vector2(24, 646)
 	panel_hint.theme = Rig.theme()
 
-	var camera_label := Rig.label(ui, "W A S D: move the view    Q E: turn it    Scroll wheel: zoom    Esc: menu", 13, Rig.SOFT)
+	var camera_label := Rig.label(ui, "W A S D: move the view    Q E: turn it    Scroll wheel: zoom    Tab: next dino    Esc: menu", 13, Rig.SOFT)
 	camera_label.theme = Rig.theme()
 	camera_label.position = Vector2(20, 570)
 	# The map is behind it.
@@ -198,7 +198,7 @@ func _build_ui() -> void:
 		b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		b.expand_icon = true
 		b.add_theme_constant_override("line_spacing", -8)
-		b.tooltip_text = Catalog.get_type(id)["info"]
+		b.tooltip_text = "\n".join([Catalog.get_type(id)["info"], Catalog.matchup(id)]).strip_edges()
 		army_buttons[id] = b
 
 	interact_button = _place_button(ui, Rect2(1010, 538, 252, 50), func() -> void: _command({"type": "interact", "unit": chosen}), true)
@@ -246,6 +246,8 @@ func _build_ui() -> void:
 	ui.add_child(screen)
 	ui.add_child(lobby)
 	lobby.session_started.connect(_on_session_started)
+	screen.help_requested.connect(func() -> void: menu.open_help())
+	menu.guide.portraits = screen.portraits
 	add_child(menu)
 	menu.toggled.connect(_on_menu_toggled)
 	menu.save_asked.connect(func() -> void: menu.say("Saved." if _save() else "It couldn't be saved. Is the disk full?"))
@@ -302,6 +304,13 @@ func _can_drop() -> bool:
 
 
 func _input(event: InputEvent) -> void:
+	# Here, as otherwise Tab would go from button to button.
+	if event is InputEventKey and event.keycode == KEY_TAB and phase == Phase.BATTLE and _can_move_camera() \
+			and not (event.ctrl_pressed or event.alt_pressed or event.meta_pressed):
+		get_viewport().set_input_as_handled()
+		if event.pressed and not event.echo:
+			_pick_next(-1 if event.shift_pressed else 1)
+		return
 	if event is InputEventMouseMotion:
 		_show_hex_info(make_input_local(event).position)
 	# While dragging, handle the mouse before the UI so a release over a button still drops.
@@ -333,9 +342,15 @@ func _show_hex_info(mouse: Vector2) -> void:
 	if i != -1 and not game.is_spent(f, "attack", shooting) and game.can_hit(f, game.fighters[i], f.hex, shooting):
 		var parts := game.hit_factors(f, game.fighters[i], f.hex, shooting).map(func(factor: Array) -> String: return "%s %+d" % factor)
 		hex_label.text = "%d%% to hit:  %s" % [game.hit_chance(f, game.fighters[i], f.hex, shooting), ",  ".join(parts)]
-		var share := game.herd_share(f, game.fighters[i], shooting)
-		if share < 1.0:
-			hex_label.text += ".  Herd: %d%% less damage" % roundi((1.0 - share) * 100.0)
+		var edge := game.edge_share(f, game.fighters[i], shooting)
+		if edge > 1.0:
+			hex_label.text += ".  %s: %d%% more damage" % ["Crush" if "titan" in f.tags else "Swarm", roundi((edge - 1.0) * 100.0)]
+		var back := game.thorns(f, game.fighters[i], shooting, true)
+		if back > 0.0:
+			hex_label.text += ".  Spikes: %d%% comes back" % roundi(back * 100.0)
+		var braced := game.bristle_share(f, game.fighters[i], shooting)
+		if braced < 1.0:
+			hex_label.text += ".  Bristling: %d%% less damage" % roundi((1.0 - braced) * 100.0)
 		var others := 0 if shooting else game.swept(f, game.fighters[i], f.hex).size()
 		if others > 0:
 			hex_label.text += ".  The sweep can hit %d more" % others
@@ -567,6 +582,7 @@ func _resume_fight(held: Dictionary) -> bool:
 # Lay out the current fight on `terrain`.
 func _open_mission(dice_seed: int) -> void:
 	var stop := run.stop()
+	terrain.biome = run.land().get("biome", Biome.DEFAULT)
 	board.build(terrain)
 	mission = Mission.new(terrain, dice_seed, stop["objective"])
 	wave = mission.deploy(run.make_wave(), run.depth(), stop["seed"])
@@ -756,6 +772,11 @@ func _battle_click(mouse: Vector2) -> void:
 		if units[i].player != "":
 			status_label.text = "That one is %s's." % units[i].player
 		return
+	_choose(i)
+
+
+# Pick a dino to act, or with -1, none.
+func _choose(i: int) -> void:
 	inspected = -1
 	_mark_selected()
 	# A dino that has started its activation has to finish it.
@@ -763,9 +784,26 @@ func _battle_click(mouse: Vector2) -> void:
 		status_label.text = "Finish with %s first, or end its activation." % game.fighters[chosen].display_name
 		return
 	chosen = i
+	aiming = false
 	if chosen != -1:
 		_watch(units[chosen])
 	_show_options()
+
+
+# Pick the next of the player's dinos that has yet to act, or with -1, the one before.
+func _pick_next(way: int) -> void:
+	if busy:
+		return
+	var ready := _yet_to_act()
+	if ready.is_empty():
+		return
+	var at := ready.find(game.fighters[chosen]) if chosen != -1 else -1
+	_choose(ready[posmod(at + 1 if way > 0 else maxi(at, 0) - 1, ready.size())].index)
+
+
+# The player's dinos that can still be activated this turn.
+func _yet_to_act() -> Array[Fighter]:
+	return game.living(my_side).filter(func(f: Fighter) -> bool: return f.ready and _is_mine(f))
 
 
 # Carry out one of the player's commands and play what happens.
@@ -829,7 +867,7 @@ func _show_options() -> void:
 		board.highlight([])
 		return
 	if chosen == -1:
-		var ready := game.living(my_side).filter(func(f: Fighter) -> bool: return f.ready and _is_mine(f))
+		var ready := _yet_to_act()
 		board.highlight([[ready.map(func(f: Fighter) -> Vector2i: return f.hex), READY_COLOR]])
 		status_label.text = "Your turn. Pick a dino (%d left to act)." % ready.size()
 		if coop:
@@ -891,7 +929,7 @@ func _prefers_shooting(f: Fighter) -> bool:
 	var most := [-1.0, -1.0]
 	for ranged: bool in [false, true]:
 		for foe in game.targets(f, f.hex, ranged):
-			most[int(ranged)] = maxf(most[int(ranged)], game.hit_chance(f, foe, f.hex, ranged) * f.damage(ranged) * game.herd_share(f, foe, ranged) / foe.toughness(f.vs(ranged)))
+			most[int(ranged)] = maxf(most[int(ranged)], game.hit_chance(f, foe, f.hex, ranged) * f.damage(ranged) * game.felt_share(f, foe, ranged) / foe.toughness(f.vs(ranged)))
 	return most[1] >= most[0]
 
 
@@ -1117,7 +1155,7 @@ func _play_attack(u: Unit, target: Unit, event: Dictionary) -> void:
 
 
 func _play_bristle(u: Unit) -> void:
-	status_label.text = "%s bristles. It is harder to hurt, and attacks that miss will hurt the attacker." % u.fighter.display_name
+	status_label.text = "%s bristles. It is harder to hurt in melee, and melee attacks that miss will hurt the attacker." % u.fighter.display_name
 	u.float_text("Bristle!", Rig.GOLD)
 	Sound.roar(u.fighter)
 	await _wait(maxf(u.figure.play("attack"), PAUSE))
@@ -1323,6 +1361,7 @@ func _on_setup(message: Dictionary) -> bool:
 		roster.clear()
 		wave.clear()
 		board.highlight([])
+		terrain.biome = Biome.DEFAULT
 		board.build(terrain)
 		_sync_units()
 	status_label.text = "You are %s. Choose and place your dinos, then press Ready." % ["blue, on the left", "red, on the right"][my_side]

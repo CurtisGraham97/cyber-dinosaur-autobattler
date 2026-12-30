@@ -5,6 +5,9 @@ extends Node3D
 
 const HOVER := 3.0  # How high flying dinos float, in metres.
 const MODEL := "res://assets/models/%s/%s.glb"
+# The more is fitted to a dino, the more of it is machine. How much it takes, as counted by
+# Gear.count, to reach each stage, and what the model of that stage is called.
+const STAGES := [[0, "%s"], [1, "%s_tier1"], [2, "%s_tier2"], [3, "%s_tier3"], [4, "%s_mech"]]
 # What a dino leaves behind, if it has any yet: the bones as they lie at the end of its
 # death clip, in the same place and size as the model.
 const BONES := "res://assets/models/%s/%s_bones.glb"
@@ -53,9 +56,7 @@ func setup(f: Fighter) -> void:
 	face(Vector2.RIGHT if f.side == 0 else Vector2.LEFT)
 
 	var meshes := _meshes_for(radius)
-	var path := MODEL % [f.type_id, f.type_id]
-	# Null if there is none, or if its imported files are damaged.
-	var scene: PackedScene = load(path) if ResourceLoader.exists(path) else null
+	var scene := model_for(f.type_id, f.gear)
 	if f.type_id == "convoy":
 		height = _add_truck(color)
 	elif scene != null:
@@ -73,6 +74,25 @@ func setup(f: Fighter) -> void:
 	_selected = _add(meshes["selected"], 0.25, _glow(Unit.side_color(f.side)))
 	_stunned = _add(meshes["stunned"], height, _glow(Color(1.0, 0.9, 0.2)))
 	_shield = _add(meshes["shield"], height - radius * 1.3, _glow(Color(0.4, 0.9, 1.0, 0.3)))
+
+
+# How far along STAGES a dino with this gear is, from 0 for all flesh.
+static func stage(gear: Dictionary) -> int:
+	var at := 0
+	while at + 1 < STAGES.size() and Gear.count(gear) >= STAGES[at + 1][0]:
+		at += 1
+	return at
+
+
+# A dino's model for its gear, or the nearest stage before it that can be loaded. Null if
+# there is none, or if the imported files are damaged.
+static func model_for(id: String, gear: Dictionary) -> PackedScene:
+	for i in range(stage(gear), -1, -1):
+		var path: String = MODEL % [id, STAGES[i][1] % id]
+		var scene: PackedScene = load(path) if ResourceLoader.exists(path) else null
+		if scene != null:
+			return scene
+	return null
 
 
 func refresh(u: Unit) -> void:

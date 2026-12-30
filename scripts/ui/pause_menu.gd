@@ -1,6 +1,6 @@
 class_name PauseMenu
 extends CanvasLayer
-# The menu on the Escape key: volumes, saving and leaving. Battle decides what can be done
+# The menu on the Escape key: volumes, saving and leaving, and a Help tab with a card for each dino. Battle decides what can be done
 # (see `open`) and does it.
 
 signal save_asked
@@ -11,7 +11,12 @@ signal toggled(on: bool)
 
 const WARNING := "Press again to leave"
 
+# The cards on the Help tab.
+var guide := DinoGuide.new()
+
 var _shade := ColorRect.new()
+var _tabs := {}
+var _plate: Control
 var _note: Label
 var _save_button: Button
 var _menu_button: Button
@@ -37,6 +42,20 @@ func _ready() -> void:
 	add_child(_shade)
 	var column := Rig.plate(_shade, Rect2(440, 120, 400, 480), 26.0)
 	column.add_theme_constant_override("separation", 12)
+	_plate = column.get_parent()
+	guide.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	guide.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_shade.add_child(guide)
+	for help: bool in [false, true]:
+		var tab := Rig.button(_shade, "Help" if help else "Menu", _show_tab.bind(help), false, false, 24)
+		tab.theme_type_variation = Rig.SEGMENT
+		tab.toggle_mode = true
+		tab.position = Vector2(644 if help else 440, 24)
+		tab.custom_minimum_size = Vector2(196, 48)
+		_tabs[help] = tab
+	var shut := Rig.button(_shade, "Close", toggle)
+	shut.position = Vector2(1126, 26)
+	shut.custom_minimum_size.x = 130
 	Rig.heading(column, "Menu", 46)
 	Rig.stripes(column, Rect2(0, 0, 0, 14))
 	Sound.add_sliders(column)
@@ -64,9 +83,26 @@ func is_open() -> bool:
 
 func toggle() -> void:
 	_shade.visible = not _shade.visible
+	_show_tab(false)
 	if _shade.visible:
 		get_viewport().gui_release_focus()
 	toggled.emit(_shade.visible)
+
+
+# Open the menu at the Help tab.
+func open_help() -> void:
+	if not is_open():
+		toggle()
+	_show_tab(true)
+
+
+func _show_tab(help: bool) -> void:
+	_plate.visible = not help
+	guide.visible = help
+	for tab: bool in _tabs:
+		_tabs[tab].set_pressed_no_signal(tab == help)
+	if help:
+		guide.open()
 
 
 # Set what the menu offers. `risk` is what leaving would lose: then it takes a second press.

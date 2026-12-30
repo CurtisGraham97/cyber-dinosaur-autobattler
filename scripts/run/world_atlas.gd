@@ -20,42 +20,43 @@ const BOSS_GEAR := [
 # "at" is the middle of a continent. "heading" is the way the route runs across it, in
 # degrees: 0 is right and 90 is down. "bend" curves the route. "style" is how its land meets
 # the sea: "whole" continents stand alone, "joined" ones share borders with their
-# neighbours, and "islands" break up into pieces.
+# neighbours, and "islands" break up into pieces. "biome" is what its battlefields look like, from
+# biome.gd; without one they are the meadow.
 const WORLDS := {
 	"ossara": {
 		"name": "Ossara", "info": "A ring of continents around an inner sea. The last one waits in the middle.", "style": "whole", "seed": 11,
 		"continents": [
 			{"name": "Karsk", "at": Vector2(-116, 6), "heading": -90, "bend": -6, "color": Color(0.25, 0.85, 1.0), "boss": ["pachy", "Ramjaw"]},
-			{"name": "Veldrane", "at": Vector2(-54, -47), "heading": 0, "bend": -4, "color": Color(0.4, 1.0, 0.45), "boss": ["ptera", "Stormwing"]},
-			{"name": "Sunmere", "at": Vector2(36, -48), "heading": 0, "bend": 4, "color": Color(1.0, 0.8, 0.25), "boss": ["spino", "Riptide"]},
-			{"name": "Thornreach", "at": Vector2(117, -8), "heading": 90, "bend": 6, "color": Color(0.55, 0.6, 1.0), "boss": ["ankylo", "Bastion"]},
-			{"name": "Ashkar", "at": Vector2(52, 48), "heading": 180, "bend": -4, "color": Color(1.0, 0.45, 0.85), "boss": ["raptor", "Nightclaw"]},
-			{"name": "Mirefall", "at": Vector2(-42, 49), "heading": 180, "bend": 4, "color": Color(1.0, 0.6, 0.3), "boss": ["dilo", "Venomancer"]},
-			{"name": "The Maw", "at": Vector2(0, 1), "heading": 0, "bend": 0, "color": Color(0.9, 0.3, 0.35), "boss": ["trex", "Tyrant Zero"]},
+			{"name": "Veldrane", "biome": "jungle", "at": Vector2(-54, -47), "heading": 0, "bend": -4, "color": Color(0.4, 1.0, 0.45), "boss": ["ptera", "Stormwing"]},
+			{"name": "Sunmere", "biome": "desert", "at": Vector2(36, -48), "heading": 0, "bend": 4, "color": Color(1.0, 0.8, 0.25), "boss": ["spino", "Riptide"]},
+			{"name": "Thornreach", "biome": "frozen", "at": Vector2(117, -8), "heading": 90, "bend": 6, "color": Color(0.55, 0.6, 1.0), "boss": ["ankylo", "Bastion"]},
+			{"name": "Ashkar", "biome": "volcano", "at": Vector2(52, 48), "heading": 180, "bend": -4, "color": Color(1.0, 0.45, 0.85), "boss": ["raptor", "Nightclaw"]},
+			{"name": "Mirefall", "biome": "mushroom", "at": Vector2(-42, 49), "heading": 180, "bend": 4, "color": Color(1.0, 0.6, 0.3), "boss": ["dilo", "Venomancer"]},
+			{"name": "The Maw", "biome": "scrap", "at": Vector2(0, 1), "heading": 0, "bend": 0, "color": Color(0.9, 0.3, 0.35), "boss": ["trex", "Tyrant Zero"]},
 		],
 	},
 	"gondra": {
 		"name": "Gondra", "info": "Two giant landmasses, each split between three powers, and one island between them.", "style": "joined", "seed": 27,
 		"continents": [
 			{"name": "Lowmarch", "at": Vector2(-94, 46), "heading": 180, "bend": 3, "color": Color(0.65, 0.95, 0.35), "boss": ["trike", "Ironhorn"]},
-			{"name": "Ironsteppe", "at": Vector2(-104, 1), "heading": 0, "bend": -3, "color": Color(1.0, 0.7, 0.35), "boss": ["stego", "Razorback"]},
-			{"name": "Palewater", "at": Vector2(-88, -45), "heading": 0, "bend": 3, "color": Color(0.45, 0.8, 1.0), "boss": ["spino", "Old Undertow"]},
-			{"name": "Duskwold", "at": Vector2(84, -46), "heading": 0, "bend": -3, "color": Color(0.75, 0.5, 1.0), "boss": ["raptor", "The Whisper"]},
-			{"name": "Cindral", "at": Vector2(101, -1), "heading": 180, "bend": 3, "color": Color(1.0, 0.42, 0.4), "boss": ["pachy", "Wrecking Ball"]},
-			{"name": "Highspire", "at": Vector2(92, 44), "heading": 0, "bend": -3, "color": Color(0.95, 0.9, 0.55), "boss": ["ptera", "Skyrender"]},
-			{"name": "The Cradle", "at": Vector2(-1, 2), "heading": -90, "bend": 0, "color": Color(0.35, 1.0, 0.8), "boss": ["brachio", "The Colossus"]},
+			{"name": "Ironsteppe", "biome": "desert", "at": Vector2(-104, 1), "heading": 0, "bend": -3, "color": Color(1.0, 0.7, 0.35), "boss": ["stego", "Razorback"]},
+			{"name": "Palewater", "biome": "frozen", "at": Vector2(-88, -45), "heading": 0, "bend": 3, "color": Color(0.45, 0.8, 1.0), "boss": ["spino", "Old Undertow"]},
+			{"name": "Duskwold", "biome": "mushroom", "at": Vector2(84, -46), "heading": 0, "bend": -3, "color": Color(0.75, 0.5, 1.0), "boss": ["raptor", "The Whisper"]},
+			{"name": "Cindral", "biome": "volcano", "at": Vector2(101, -1), "heading": 180, "bend": 3, "color": Color(1.0, 0.42, 0.4), "boss": ["pachy", "Wrecking Ball"]},
+			{"name": "Highspire", "biome": "jungle", "at": Vector2(92, 44), "heading": 0, "bend": -3, "color": Color(0.95, 0.9, 0.55), "boss": ["ptera", "Skyrender"]},
+			{"name": "The Cradle", "biome": "scrap", "at": Vector2(-1, 2), "heading": -90, "bend": 0, "color": Color(0.35, 1.0, 0.8), "boss": ["brachio", "The Colossus"]},
 		],
 	},
 	"velucia": {
 		"name": "Velucia", "info": "A drowned world of scattered islands.", "style": "islands", "seed": 42,
 		"continents": [
 			{"name": "Saltfangs", "at": Vector2(-114, 34), "heading": -90, "bend": 5, "color": Color(0.3, 0.95, 0.9), "boss": ["dilo", "Brinespit"]},
-			{"name": "Gull Reach", "at": Vector2(-104, -46), "heading": 0, "bend": -4, "color": Color(0.85, 0.9, 1.0), "boss": ["ptera", "Gale Mother"]},
-			{"name": "Emberlings", "at": Vector2(-24, -42), "heading": 0, "bend": 5, "color": Color(1.0, 0.55, 0.3), "boss": ["trike", "Magmahorn"]},
-			{"name": "The Drift", "at": Vector2(58, -47), "heading": 0, "bend": -4, "color": Color(0.6, 0.7, 1.0), "boss": ["ankylo", "Driftwall"]},
-			{"name": "Coral Veil", "at": Vector2(119, 10), "heading": 90, "bend": -5, "color": Color(1.0, 0.5, 0.75), "boss": ["raptor", "Reefstalker"]},
-			{"name": "Stormcrags", "at": Vector2(46, 44), "heading": 180, "bend": 5, "color": Color(0.8, 0.8, 0.4), "boss": ["trex", "Thunderhead"]},
-			{"name": "Deepheart", "at": Vector2(-32, 26), "heading": 180, "bend": 0, "color": Color(0.65, 0.35, 1.0), "boss": ["spino", "Leviathan"]},
+			{"name": "Gull Reach", "biome": "frozen", "at": Vector2(-104, -46), "heading": 0, "bend": -4, "color": Color(0.85, 0.9, 1.0), "boss": ["ptera", "Gale Mother"]},
+			{"name": "Emberlings", "biome": "volcano", "at": Vector2(-24, -42), "heading": 0, "bend": 5, "color": Color(1.0, 0.55, 0.3), "boss": ["trike", "Magmahorn"]},
+			{"name": "The Drift", "biome": "desert", "at": Vector2(58, -47), "heading": 0, "bend": -4, "color": Color(0.6, 0.7, 1.0), "boss": ["ankylo", "Driftwall"]},
+			{"name": "Coral Veil", "biome": "mushroom", "at": Vector2(119, 10), "heading": 90, "bend": -5, "color": Color(1.0, 0.5, 0.75), "boss": ["raptor", "Reefstalker"]},
+			{"name": "Stormcrags", "biome": "jungle", "at": Vector2(46, 44), "heading": 180, "bend": 5, "color": Color(0.8, 0.8, 0.4), "boss": ["trex", "Thunderhead"]},
+			{"name": "Deepheart", "biome": "scrap", "at": Vector2(-32, 26), "heading": 180, "bend": 0, "color": Color(0.65, 0.35, 1.0), "boss": ["spino", "Leviathan"]},
 		],
 	},
 }

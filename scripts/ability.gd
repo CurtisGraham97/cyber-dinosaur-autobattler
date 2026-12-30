@@ -24,8 +24,8 @@ const TYPES := {
 		"info": "Attacks on a neighbour also hit enemies in the hexes either side of it.",
 		"upgrade": "Seismic Club", "gain": "Everything the tail hits is slowed by 2 on its next go."},
 	"stego": {"name": "Bristle", "action": "bristle", "spikes": [0, 25], "sweep": [1, 1],
-		"info": "Until it next acts it is harder to hit and hurt, and misses hurt the attacker. Its tail also hits enemies either side of its target.",
-		"upgrade": "Razor Plates", "gain": "While it bristles, attacks that hit do {spikes}% of their damage back too."},
+		"info": "Until it next acts it is harder to hit and hurt in melee, and melee misses hurt the attacker.",
+		"upgrade": "Razor Plates", "gain": "While it bristles, melee attacks that hit do {spikes}% of their damage back too."},
 	"ptera": {"name": "Dive", "dive": [6, 10],
 		"info": "+{dive}% melee damage for every hex it flew before attacking.",
 		"upgrade": "Dive Computer", "gain": "+{dive}% melee damage for every hex it flew first."},
@@ -60,6 +60,28 @@ static func info(id: String, upgraded := false) -> String:
 	var text := _fill(id, "info", upgraded)
 	# Where the implant only changes a number, that is in the text already.
 	return text if not upgraded or id in ["compy", "ptera", "trike", "trex"] else text + " " + _fill(id, "gain", true)
+
+
+# Everything else it can do, that its stats don't show, as [name, what it does].
+static func extras(id: String) -> Array:
+	var type := Catalog.get_type(id)
+	var out := []
+	if value(id, "sweep", false) > 0 and id != "ankylo":
+		out.append([TYPES["ankylo"]["name"], info("ankylo")])
+	if "pack" in type["tags"]:
+		out.append(["Pack tactics", "+%d%% to hit for each other raptor next to its target." % value(id, "pack", false)])
+	if type.has("shot"):
+		var harm: float = type["shot"]["vs"]["armour"]
+		out.append(["Acid Spit", "A ranged attack of its own, reaching %d hexes. Does %s damage to armour." % [type["shot"]["range"], "double" if harm == 2.0 else "%.1f times the" % harm]])
+	if type["range"] > 1:
+		out.append(["Long reach", "Its melee attack reaches %d hexes." % type["range"]])
+	if "flying" in type["tags"]:
+		out.append(["Flight", "Crosses trees, water and cliffs, but can't stop on a cliff. Drops a bomb and flies on, where others blow themselves up."])
+	if "aquatic" in type["tags"]:
+		out.append(["Swimmer", "Water doesn't slow it down."])
+	if "small" in type["tags"]:
+		out.append(["Small", "Can enter trees, where it is %d%% harder to hit." % Match.TREE_COVER])
+	return out
 
 
 # What the implant would do.

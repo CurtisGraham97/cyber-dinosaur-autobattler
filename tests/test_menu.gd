@@ -1,6 +1,6 @@
 extends SceneTree
 # The Escape menu, saving in the middle of a battle, turning the camera and having it follow
-# dinos, and the gold setting for 1v1 battles. Uses the real save files, and puts them back.
+# dinos, going through them with Tab, and the gold setting for 1v1 battles. Uses the real save files, and puts them back.
 # Give a folder to save screenshots (not headless).
 
 var failures := 0
@@ -32,8 +32,10 @@ func _run() -> void:
 	_escape()
 	_expect(not battle.menu.is_open() and not paused, "and closes it")
 
+	await _test_help()
 	await _test_saving()
 	await _test_camera()
+	await _test_tab()
 	await _test_gold()
 
 	for path: String in [Campaign.SAVE, Campaign.FIGHT_SAVE]:
@@ -42,6 +44,31 @@ func _run() -> void:
 			FileAccess.open(path, FileAccess.WRITE).store_buffer(kept[path])
 	print("ALL PASSED" if failures == 0 else "%d FAILED" % failures)
 	quit(failures)
+
+
+# The cards about each dino, from the title and from the menu.
+func _test_help() -> void:
+	battle.screen._page.find_children("*", "Button", true, false).filter(func(b: Button) -> bool: return b.text == "Help")[0].pressed.emit()
+	var guide := battle.menu.guide
+	_expect(battle.menu.is_open() and guide.is_visible_in_tree() and not battle.menu._plate.visible, "the title opens the cards")
+	for id: String in Catalog.TYPES:
+		guide._tiles[id].pressed.emit()
+		await _frames(2)
+		var words := " ".join(guide._card.find_children("*", "Label", true, false).map(func(l: Label) -> String: return l.text))
+		_expect(guide.showing == id and words.contains(Catalog.get_type(id)["name"]) and words.contains(Ability.info(id)) and words.contains(Ability.gain(id))
+				and words.contains(Catalog.strong_against(id)["why"]) and words.contains(Catalog.weak_against(id)["why"]), "%s's card says it all" % id)
+		_expect(guide._card.size.y <= 613.0 and guide._card.size.x <= 977.0, "%s's card fits (%s)" % [id, guide._card.size])
+		await _shot("card_" + id)
+	battle.menu._tabs[false].pressed.emit()
+	_expect(not guide.visible and battle.menu._plate.visible, "the other tab is the menu")
+	await _shot("menu_tab")
+	battle.menu._tabs[true].pressed.emit()
+	_expect(guide.visible and guide.showing == Catalog.TYPES.keys()[-1], "Help comes back to the same card")
+	_escape()
+	_expect(not battle.menu.is_open() and not paused, "escape closes it")
+	_escape()
+	_expect(battle.menu._plate.visible and not guide.visible, "and it opens at the menu")
+	_escape()
 
 
 func _test_saving() -> void:
@@ -67,6 +94,10 @@ func _test_saving() -> void:
 			battle._command({"type": "end", "unit": battle.game.active})
 			await _settle()
 	var mover: Fighter = battle.game.living(0).filter(func(o: Fighter) -> bool: return o.ready)[0]
+	# A stunned enemy would have no turn to leave in, further down.
+	for f in battle.game.living(1):
+		f.stunned = false
+		f.ready = true
 	battle.chosen = mover.index
 	battle._command({"type": "move", "unit": mover.index, "hex": battle.game.reachable(mover).keys()[0]})
 	await _settle()
@@ -207,23 +238,85 @@ func _test_camera() -> void:
 	battle._go_to_title()
 
 
+func _test_tab() -> void:
+	battle.screen._start("battery")
+	var run := battle.screen.run
+	run.saves = false
+	# With nobody to rescue or escort, who would be one more.
+	run.world[0][0][0]["objective"] = "demolition"
+	run.roster.assign(["trex", "raptor", "dilo"].map(Campaign.new_dino))
+	run.row = -1
+	run.state = Campaign.WAITING
+	battle.screen.show_map()
+	battle.screen._on_chosen(0)
+	battle.instant = true
+	battle._on_fight_pressed()
+	await _settle()
+	var picked := []
+	for i in 4:
+		_tab()
+		picked.append(battle.chosen)
+	_expect(picked == [0, 1, 2, 0], "Tab goes through the dinos and round again (%s)" % [picked])
+	_expect(root.gui_get_focus_owner() == null, "and not through the buttons")
+	await _shot("tab")
+	_tab(true)
+	_expect(battle.chosen == 2, "Shift and Tab goes back")
+	_tab(false, true)
+	_expect(battle.chosen == 2, "holding it down does nothing more")
+	battle.aiming = true
+	_tab()
+	_expect(battle.chosen == 0 and not battle.aiming, "it puts away an ability being aimed")
+	battle.game.fighters[1].ready = false
+	_tab()
+	_expect(battle.chosen == 2, "one that has acted is passed over")
+	battle.game.fighters[0].hp = 0.0
+	_tab()
+	_expect(battle.chosen == 2, "and so is a dead one")
+	battle.game.fighters[0].hp = 1.0
+	_escape()
+	_tab()
+	_expect(battle.chosen == 2, "nothing is picked under the menu")
+	_escape()
+	battle.busy = true
+	_tab()
+	_expect(battle.chosen == 2, "or while something is happening")
+	battle.busy = false
+	battle.game.active = 2
+	_tab()
+	_expect(battle.chosen == 2 and battle.status_label.text.begins_with("Finish with"), "a dino that has started has to finish")
+	battle.game.active = -1
+	battle._go_to_title()
+	_tab()
+	_expect(battle.phase == Battle.Phase.MAP, "the title takes no notice")
+
+
+func _tab(back := false, held := false) -> void:
+	var event := InputEventKey.new()
+	event.keycode = KEY_TAB
+	event.physical_keycode = KEY_TAB
+	event.shift_pressed = back
+	event.echo = held
+	event.pressed = true
+	root.push_input(event)
+
+
 func _test_gold() -> void:
 	battle.lobby.open()
 	await _shot("lobby")
 	var sliders := battle.lobby.find_children("*", "HSlider", true, false)
 	_expect(sliders.size() == 1 and sliders[0].value == HostGame.GOLD, "the lobby has a gold slider")
-	sliders[0].value = 120
-	_expect(battle.lobby._gold == 120, "which sets the gold")
+	sliders[0].value = 1200
+	_expect(battle.lobby._gold == 1200, "which sets the gold")
 	_escape()
 	_expect(battle.menu._menu_button.visible, "the lobby can be left")
 	battle.menu._menu_button.pressed.emit()
 	_expect(not battle.lobby.visible and battle.screen.at_title, "for the title")
 
 	var sent := []
-	var host := HostGame.new("A", "B", 0, 120)
+	var host := HostGame.new("A", "B", 0, 1200)
 	host.outgoing.connect(func(side: int, message: Dictionary) -> void: sent.append([side, message]))
 	host.begin()
-	_expect(sent.size() == 2 and sent.all(func(s: Array) -> bool: return s[1]["budget"] == 120), "both players are told")
+	_expect(sent.size() == 2 and sent.all(func(s: Array) -> bool: return s[1]["budget"] == 1200), "both players are told")
 	_expect(HostGame.new("A", "B", 0, 99999).budget == HostGame.MAX_GOLD, "there is a most")
 	var land: Terrain = host._terrain
 	var all := {"laser": 3, "shield": 3, "armour": 3, "flesh": 3, "bomb": 3, "implant": 1}
@@ -232,12 +325,12 @@ func _test_gold() -> void:
 		var cost := 0
 		for entry in army:
 			cost += Catalog.cost(entry["id"]) + Gear.value(entry["gear"])
-		_expect((cost <= 120) == case[3] and (Match.check_army(army, 0, land, host.budget) == "") == case[3], "an army of %d gold is %s" % [cost, "allowed" if case[3] else "refused"])
+		_expect((cost <= 1200) == case[3] and (Match.check_army(army, 0, land, host.budget) == "") == case[3], "an army of %d gold is %s" % [cost, "allowed" if case[3] else "refused"])
 	# The biggest army anyone could send has to fit in a message.
 	var biggest := Wire.encode({"type": "army", "entries": _army(land, "brachio", all, Match.MAX_ARMY)}).size()
 	print("the biggest army is %d of %d bytes" % [biggest, Wire.MAX_FROM_GUEST])
 	_expect(biggest <= Wire.MAX_FROM_GUEST, "the biggest army can be sent")
-	for budget in [0, 5000]:
+	for budget in [0, 50000]:
 		var setup: Dictionary = sent[0][1].duplicate(true)
 		setup["budget"] = budget
 		_expect(not battle._on_setup(setup), "a host can't set %d gold" % budget)

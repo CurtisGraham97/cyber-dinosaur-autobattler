@@ -58,6 +58,8 @@ var arrivals := {}
 func _init(p_terrain: Terrain, dice_seed: int, p_objective: String) -> void:
 	super(p_terrain, dice_seed)
 	objective = p_objective
+	# The computer doesn't stand about while the player finishes.
+	cycles = [false, true]
 	turn_limit = Objective.get_type(objective)["turns"]
 	for wanted in PLACES[objective]:
 		sites.append(_good_ground(wanted))
@@ -366,10 +368,16 @@ func _new_turn(events: Array[Dictionary]) -> void:
 		if winner != PLAYING:
 			events.append({"type": "over", "winner": winner})
 			return
+	var before := fighters.size()
 	for entry in arrivals.get(turn + 1, []):
 		_arrive(entry, events)
 	arrivals.erase(turn + 1)
+	# Not until it is settled who else is ready.
+	for i in range(before, fighters.size()):
+		fighters[i].ready = false
 	super(events)
+	for i in range(before, fighters.size()):
+		fighters[i].ready = fighters[i].alive()
 
 
 func _score(events: Array[Dictionary]) -> void:

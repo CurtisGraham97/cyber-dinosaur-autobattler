@@ -176,14 +176,14 @@ func _test_shops() -> void:
 	_expect(not run.travel(9), "can't travel to a stop that isn't there")
 	_go_to(run, "ranch")
 	_expect(not run.travel(0), "can't travel while at a stop")
-	run.gold = 100
+	run.gold = 1000
 	var id: String = run.shop()["stock"][0]
 	var size := run.roster.size()
 	run.act(0, {"type": "buy", "index": 0})
 	run.act(0, {"type": "buy", "index": 0})
-	_expect(run.roster.size() == size + 1 and run.gold == 100 - Catalog.cost(id), "a dino is bought once")
+	_expect(run.roster.size() == size + 1 and run.gold == 1000 - Catalog.cost(id), "a dino is bought once")
 	run.act(0, {"type": "sell", "index": size})
-	_expect(run.gold == 100 - Catalog.cost(id) + ceili(Catalog.cost(id) / 2.0), "dinos sell for half")
+	_expect(run.gold == 1000 - Catalog.cost(id) + ceili(Catalog.cost(id) / 20.0) * 10, "dinos sell for half")
 	run.gold = 0
 	run.act(0, {"type": "buy", "index": 1})
 	run.act(0, {"type": "reroll"})
@@ -195,16 +195,16 @@ func _test_shops() -> void:
 
 	run = _begin(6)
 	_go_to(run, "tech")
-	run.gold = 100
+	run.gold = 1000
 	var item: String = run.shop()["stock"][0]
 	run.act(0, {"type": "fit", "index": 0, "item": item})
-	_expect(run.roster[0]["gear"] == {item: 1} and run.gold == 100 - Gear.ITEMS[item]["costs"][0], "an attachment is fitted")
+	_expect(run.roster[0]["gear"] == {item: 1} and run.gold == 1000 - Gear.ITEMS[item]["costs"][0], "an attachment is fitted")
 	# Swapping a better weapon out gives the difference back.
 	run.roster[1]["gear"] = {"laser": 2}
 	run.shop()["stock"].append("plasma")
 	var before := run.gold
 	run.act(0, {"type": "fit", "index": 1, "item": "plasma"})
-	_expect(run.roster[1]["gear"] == {"plasma": 1} and run.gold == before + 3 + 4 - 3, "old weapons are traded in at full price")
+	_expect(run.roster[1]["gear"] == {"plasma": 1} and run.gold == before + Gear.spent("laser", 2) - Gear.spent("plasma", 1), "old weapons are traded in at full price")
 	run.roster[1]["gear"] = {"plasma": 3}
 	_expect(not run.can_fit(1, "plasma"), "maxed items can't be fitted")
 	run.shop()["stock"].pop_back()
@@ -278,6 +278,16 @@ func _test_save() -> void:
 	FileAccess.open(Campaign.SAVE, FileAccess.WRITE).store_var(old)
 	again = Campaign.load_save()
 	_expect(again != null and again.continent == 2 and again.row == -1 and not again.choices().is_empty() and again.roster.size() == 5 and again.tech == ["servos"], "an older run starts its continent again")
+	_expect(again.gold == old["purses"][0] * 10, "with its gold in today's prices")
+	# One from when everything cost a tenth as much, in the middle of a continent.
+	run = _begin(12)
+	run.travel(run.choices()[0])
+	old = run.to_data()
+	old["version"] = 3
+	old["purses"] = [7]
+	Campaign._write(Campaign.SAVE, old)
+	again = Campaign.load_save()
+	_expect(again != null and again.gold == 70 and again.row == run.row and again.roster == run.roster, "a run from before prices went up keeps its place")
 	Campaign.erase_save()
 	if not before.is_empty():
 		FileAccess.open(Campaign.SAVE, FileAccess.WRITE).store_buffer(before)

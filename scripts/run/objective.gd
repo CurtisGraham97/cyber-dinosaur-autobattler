@@ -7,7 +7,7 @@ extends RefCounted
 # reinforcements. "icon" is drawn by WorldMap.
 const TYPES := {
 	"demolition": {
-		"name": "Demolition", "color": Color(1.0, 0.5, 0.2), "turns": 10, "gold": 1, "late": 0.35,
+		"name": "Demolition", "color": Color(1.0, 0.5, 0.2), "turns": 10, "gold": 10, "late": 0.35,
 		"goal": "Plant explosives on both reactors.",
 		"how": "Move a dino next to a reactor and press Plant charge. Guards wait beside each one.",
 	},
@@ -17,7 +17,7 @@ const TYPES := {
 		"how": "The enemy breaches it by having more dinos in the ring than you at the end of a turn. Three breaches and it falls.",
 	},
 	"escort": {
-		"name": "Escort", "color": Color(1.0, 0.85, 0.3), "turns": 13, "gold": 1, "late": 0.35,
+		"name": "Escort", "color": Color(1.0, 0.85, 0.3), "turns": 13, "gold": 10, "late": 0.35,
 		"goal": "Get the convoy to the far side.",
 		"how": "You drive the convoy like a dino, but it can't fight. Lose it and you lose the fight.",
 	},
@@ -27,7 +27,7 @@ const TYPES := {
 		"how": "Stand on an uplink to take it. It stays yours until an enemy stands there, and scores a point every turn.",
 	},
 	"rescue": {
-		"name": "Egg rescue", "color": Color(0.4, 1.0, 0.6), "turns": 13, "gold": 2, "late": 0.35,
+		"name": "Egg rescue", "color": Color(0.4, 1.0, 0.6), "turns": 13, "gold": 20, "late": 0.35,
 		"goal": "Grab the stolen egg and bring it home.",
 		"how": "Move next to the egg and press Pick up. The carrier is slowed, and drops the egg if it falls.",
 	},

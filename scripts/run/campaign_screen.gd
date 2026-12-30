@@ -9,6 +9,8 @@ extends ColorRect
 
 signal fight_requested(run: Campaign)
 signal online_requested
+# Open the cards about each dino.
+signal help_requested
 signal told(message: Dictionary)
 # Give up a co-op game.
 signal left
@@ -140,6 +142,7 @@ func show_title(message := "") -> void:
 		_world = WorldAtlas.WORLDS.keys().pick_random()
 		show_starters(), saved == null)
 	_title_button(column, "Play with a friend", func() -> void: online_requested.emit()).tooltip_text = "Co-op campaign or 1v1"
+	_title_button(column, "Help", func() -> void: help_requested.emit()).tooltip_text = "What each dino can do"
 
 
 func _title_button(column: Container, text: String, action: Callable, primary := false) -> Button:
@@ -363,13 +366,21 @@ func _show_ranch() -> void:
 			Rig.space(card)
 			continue
 		var type := Catalog.get_type(id)
-		Rig.heading(card, type["name"], 30)
-		Rig.screen(card, portraits.dino_texture({"id": id, "gear": {}}, Vector2i(640, 340)), 100).size_flags_vertical = SIZE_EXPAND_FILL
+		var top := HBoxContainer.new()
+		card.add_child(top)
+		Rig.heading(top, type["name"], 30)
+		Rig.space(top)
+		if Catalog.group(id) != "":
+			var group: Dictionary = Catalog.GROUPS[Catalog.group(id)]
+			var edge := Rig.label(top, "Beats %s\nWeak to %s" % [group["strong"], group["weak"]], 13, Rig.CYAN)
+			edge.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+			edge.add_theme_constant_override("line_spacing", -4)
+		Rig.screen(card, portraits.dino_texture({"id": id, "gear": {}}, Vector2i(640, 340)), 70).size_flags_vertical = SIZE_EXPAND_FILL
 		Rig.wrapped(card, type["info"], 14)
 		var chips := HBoxContainer.new()
 		card.add_child(chips)
 		var shot: Dictionary = type.get("shot", {})
-		for stat in [["Flesh", "%d" % type["hp"]], ["Melee", "%d" % type["attack"]], ["Ranged", "%d" % shot["attack"] if not shot.is_empty() else "-"], ["Move", "%d" % type["move"]]]:
+		for stat in [["Flesh", "%d" % type["hp"]], ["Melee", "%d" % roundi(type["attack"])], ["Ranged", "%d" % shot["attack"] if not shot.is_empty() else "-"], ["Move", "%d" % type["move"]]]:
 			Rig.chip(chips, stat[0], stat[1], 64.0)
 		Rig.button(card, "Buy %dg" % type["cost"], _act.bind({"type": "buy", "index": slot}), true, not run.can_buy_dino(slot))
 	var fresh := Rig.button(_page, "New herd %dg" % Campaign.REROLL_COST, _act.bind({"type": "reroll"}), false, run.gold < Campaign.REROLL_COST)
@@ -528,7 +539,7 @@ func _list_items(card: Container, i: int) -> void:
 		about.add_theme_constant_override("separation", 0)
 		row.add_child(about)
 		Rig.heading(about, Gear.title(item, mini(tier + 1, Gear.max_tier(item)), dino["id"]), 21)
-		var detail := Ability.gain(dino["id"]) if item == "implant" else "Ranged attack: x%.1f damage, best vs %s, range\u00a0%d" % [info["power"][mini(tier, 2)], info["good_vs"], info["range"]] if Gear.is_weapon(item) \
+		var detail := Ability.gain(dino["id"]) if item == "implant" else "Ranged attack: %d damage, best vs %s, range\u00a0%d" % [roundi(Gear.shot_damage(item, mini(tier + 1, Gear.MAX_TIER), dino["id"], Catalog.get_type(dino["id"])["attack"])), info["good_vs"], info["range"]] if Gear.is_weapon(item) \
 				else Gear.bomb_info(mini(tier + 1, Gear.MAX_TIER), Catalog.tags(dino["id"])) if item == "bomb" else "+%d %s" % [info["amount"][mini(tier, 2)], item]
 		if info.has("splash"):
 			detail += ". Half damage to enemies beside the target"
@@ -790,7 +801,7 @@ func _short_gear(dino: Dictionary) -> String:
 
 
 func _gear_text(dino: Dictionary) -> String:
-	var lines := [Catalog.get_type(dino["id"])["info"], "%s: %s" % [Ability.TYPES[dino["id"]]["name"], Ability.info(dino["id"], dino["gear"].has("implant"))]]
+	var lines := [Catalog.get_type(dino["id"])["info"]] + ([] if Catalog.group(dino["id"]) == "" else ["%s. %s" % [Catalog.matchup(dino["id"]), Catalog.matchup_how(dino["id"])]]) + ["%s: %s" % [Ability.TYPES[dino["id"]]["name"], Ability.info(dino["id"], dino["gear"].has("implant"))]]
 	for item in dino["gear"]:
 		lines.append(Gear.title(item, dino["gear"][item], dino["id"]))
 	if dino["wounded"]:

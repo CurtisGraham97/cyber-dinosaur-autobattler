@@ -3,7 +3,7 @@ extends RefCounted
 # The messages players send each other: dictionaries with a "type" and exactly the fields
 # listed here. Everything received is checked before use, as it may come from a modified game.
 
-const VERSION := 13
+const VERSION := 15
 const MAX_FROM_GUEST := 4096
 const MAX_FROM_HOST := 32768
 const MAX_NAME := 16
@@ -114,8 +114,8 @@ static func clean_name(player_name: String) -> String:
 # Identifies the messages and the game's numbers, so different versions refuse to play.
 static func rules_hash() -> PackedByteArray:
 	var worlds := WorldAtlas.WORLDS.keys().map(func(id: String) -> Array: return WorldAtlas.shapes(id).stops)
-	var rules := [VERSION, Tech.TYPES, Tech.CONDITIONS, Mystery.EVENTS, Objective.TYPES, Campaign.STARTERS, WorldAtlas.WORLDS, worlds, Catalog.TYPES, Gear.ITEMS, Ability.TYPES, Ability.REST, Ability.SLOW, Gear.KAMIKAZE, Match.BLAST_RADIUS, Match.MAX_TURNS, Match.MAX_ARMY, Match.CHARGE_MOVE, Match.MIN_CHANCE,
-			Match.MAX_CHANCE, Match.DISTANCE_PENALTY, Match.HEIGHT_BONUS, Match.TREE_COVER, Match.CROWDED, Match.BRISTLE_COVER, Match.BRISTLE_REFLECT, Match.HERD_GUARD, Fighter.BRISTLE_DAMAGE, Terrain.HEIGHT_PER_RANGE, Terrain.COLS, Terrain.ROWS, Terrain.MAX_CLIMB]
+	var rules := [VERSION, Tech.TYPES, Tech.CONDITIONS, Mystery.EVENTS, Objective.TYPES, Campaign.STARTERS, WorldAtlas.WORLDS, worlds, Catalog.TYPES, Gear.ITEMS, Ability.TYPES, Ability.REST, Ability.SLOW, Gear.KAMIKAZE, Gear.GUN_SHARE, Gear.OWN_SHOT_SHARE, Match.BLAST_RADIUS, Match.MAX_TURNS, Match.MAX_ARMY, Match.CHARGE_MOVE, Match.MIN_CHANCE,
+			Match.MAX_CHANCE, Match.DISTANCE_PENALTY, Match.HEIGHT_BONUS, Match.TREE_COVER, Match.CROWDED, Match.BRISTLE_COVER, Match.BRISTLE_REFLECT, Match.SWARM, Match.CRUSH, Match.SPIKED_HIDE, Match.BRISTLE_DAMAGE, Terrain.HEIGHT_PER_RANGE, Terrain.COLS, Terrain.ROWS, Terrain.MAX_CLIMB]
 	return var_to_str(rules).sha256_buffer()
 
 

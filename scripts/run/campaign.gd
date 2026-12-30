@@ -27,7 +27,7 @@ const SAVE := "user://campaign.save"
 const COOP_SAVE := "user://coop.save"
 # A solo fight left part-way through; see save_fight.
 const FIGHT_SAVE := "user://fight.save"
-const SAVE_VERSION := 3
+const SAVE_VERSION := 4
 # Stops that are visited rather than fought at.
 const VISITS := ["ranch", "tech", "event"]
 
@@ -40,18 +40,18 @@ const COOP_ENEMY := 1.8
 const COOP_ENEMY_MAX := 15
 const COOP_BOSS := 1.7
 
-const START_GOLD := 4
+const START_GOLD := 40
 const START_LIVES := 3
-const LOSS_GOLD := 3
+const LOSS_GOLD := 30
 # Reward for a fight: a base plus this much per continent.
-const FIGHT_GOLD := 5
-const FIGHT_GOLD_STEP := 1
-const BOSS_GOLD := 10
-const BOSS_GOLD_STEP := 2
+const FIGHT_GOLD := 50
+const FIGHT_GOLD_STEP := 10
+const BOSS_GOLD := 100
+const BOSS_GOLD_STEP := 20
 
 const RANCH_SIZE := 4
-const REROLL_COST := 1
-const HEAL_COST := 1
+const REROLL_COST := 10
+const HEAL_COST := 10
 const TECH_SHOP_ITEMS := 5  # On top of implants, which are always in stock.
 const TECH_SHOP_TECH := 3
 const BOSS_TECH := 3
@@ -68,11 +68,11 @@ const MYSTERIES := 0.2
 const MYSTERY_EVENT := 0.6
 const MYSTERY_FIGHT := 0.3
 # What a fight that comes as a surprise pays on top.
-const MYSTERY_GOLD := 2
+const MYSTERY_GOLD := 20
 
 # How much harder it gets over each continent, however many rows it has.
 const STEPS := 5.0
-# Enemy strength, in gold's worth of dinos and attachments, by number of steps.
+# Enemy strength, in points of dinos and attachments (see Catalog.GOLD_PER_POINT), by number of steps.
 const ENEMY_START := 7.0
 const ENEMY_STEP := 2.6
 const ENEMY_CURVE := 0.145
@@ -332,7 +332,7 @@ func finish_fight(victory: bool, fallen: Array) -> Dictionary:
 	roster = kept
 
 	if victory:
-		result["gold"] = reward(continent, stop()) + (2 if "bonds" in tech else 0)
+		result["gold"] = reward(continent, stop()) + (20 if "bonds" in tech else 0)
 		fights_won += 1
 		stop()["done"] = true
 		if "medbay" in tech:
@@ -409,9 +409,9 @@ func make_wave() -> Array[Dictionary]:
 	for k in count:
 		# Aim for an even spread, and keep enough back for a cheap dino in each place left.
 		var most := mini(left - 2 * (count - k - 1), ceili(float(left) / (count - k)) + 2)
-		var options := Catalog.TYPES.keys().filter(func(id: String) -> bool: return Catalog.cost(id) <= maxi(most, 1))
+		var options := Catalog.TYPES.keys().filter(func(id: String) -> bool: return Catalog.worth(id) <= maxi(most, 1))
 		var id: String = options[rng.randi() % options.size()]
-		left -= Catalog.cost(id)
+		left -= Catalog.worth(id)
 		wave.append({"id": id, "hex": Vector2i.ZERO, "gear": {}, "power": 1.0})
 	# Each enemy leans towards one defence, so the right weapon counters it.
 	var favoured: String = ["shield", "armour", "flesh"][rng.randi() % 3]
@@ -430,7 +430,7 @@ func make_wave() -> Array[Dictionary]:
 	return wave
 
 
-# Spend gold on attachments spread over a wave. Only one of them gets a bomb.
+# Spend points on attachments spread over a wave. Only one of them gets a bomb.
 func _fit_wave(wave: Array[Dictionary], budget: float, favoured: String, rng: RandomNumberGenerator) -> void:
 	for attempt in 200:
 		var gear: Dictionary = wave[rng.randi() % wave.size()]["gear"]
@@ -438,10 +438,10 @@ func _fit_wave(wave: Array[Dictionary], budget: float, favoured: String, rng: Ra
 		if item == "bomb" and wave.any(func(e: Dictionary) -> bool: return e["gear"].has("bomb") and not is_same(e["gear"], gear)):
 			continue
 		var cost := Gear.next_cost(gear, item)
-		if cost == -1 or cost > budget or (Gear.is_weapon(item) and Gear.weapon(gear) not in ["", item]):
+		if cost == -1 or cost / Catalog.GOLD_PER_POINT > budget or (Gear.is_weapon(item) and Gear.weapon(gear) not in ["", item]):
 			continue
 		Gear.fit(gear, item)
-		budget -= cost
+		budget -= cost / Catalog.GOLD_PER_POINT
 
 
 # --- Ranches and tech shops. The checks are here so that no screen, and no other computer,
@@ -588,7 +588,7 @@ func _take_effects(effects: Dictionary, rng: RandomNumberGenerator) -> Array:
 					roster[i]["wounded"] = false
 				lines.append("Everyone is healed.")
 			"dino":
-				var ids := Catalog.TYPES.keys().filter(func(id: String) -> bool: return Catalog.cost(id) <= n and Catalog.cost(id) >= n / 2)
+				var ids := Catalog.TYPES.keys().filter(func(id: String) -> bool: return Catalog.cost(id) <= n and Catalog.cost(id) >= n / 20 * 10)
 				roster.append(new_dino(ids[rng.randi() % ids.size()], me))
 				lines.append("%s joins you." % name_of.call(roster.size() - 1))
 			"gear":
@@ -676,9 +676,9 @@ func can_buy_dino(slot: int) -> bool:
 	return id != "" and gold >= Catalog.cost(id) and army().size() < ARMY_LIMIT[players]
 
 
-# Half of what the dino and its attachments cost, rounded up.
+# Half of what the dino and its attachments cost, rounded up to a whole ten.
 func sale_price(dino: Dictionary) -> int:
-	return ceili(_worth(dino) / 2.0)
+	return ceili(_worth(dino) / 20.0) * 10
 
 
 # The last dino can't be sold.
@@ -878,8 +878,11 @@ static func load_save(path := SAVE) -> Campaign:
 
 
 # Version 2 had shorter continents, so its places mean nothing now. Keep the army, and start
-# the continent again.
+# the continent again. In version 3 everything cost and paid a tenth as much.
 static func _updated(data: Variant) -> Variant:
 	if data is Dictionary and data.get("version") is int and data["version"] == 2:
 		data.merge({"version": 3, "marks": [], "row": -1, "lane": 0, "state": WAITING, "shops": []}, true)
+	if data is Dictionary and data.get("version") is int and data["version"] == 3 and data.get("purses") is Array:
+		data["purses"] = data["purses"].map(func(n: Variant) -> Variant: return n * 10 if n is int else n)
+		data["version"] = 4
 	return data

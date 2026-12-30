@@ -18,14 +18,16 @@ A run crosses one of three made-up worlds, alone or with a friend. Each world ha
 ## Rules worth knowing
 
 - Every path across a continent has seven stops. Two rows are a ranch beside a tech shop, open to every path: one after two or three stops, one just before the boss. The other five stops are fights or mysteries.
-- One in five of those is a mystery, at most one in a row and never in the first. It turns out to be a scene with choices (60%), a fight that pays 2 gold extra (30%) or a shop (10%). The chances are constants in `campaign.gd`.
+- One in five of those is a mystery, at most one in a row and never in the first. It turns out to be a scene with choices (60%), a fight that pays 20 gold extra (30%) or a shop (10%). The chances are constants in `campaign.gd`.
 - A scene shows the odds of each choice. What comes of it is settled by the run's seed, so reloading doesn't change it. In co-op each player chooses for their own army.
-- A dino that falls comes back wounded (half flesh). If it falls again while wounded it is gone. Ranches heal for 1 gold; beating a boss heals everyone.
-- Losing a fight costs one of three lives and pays 3 gold. You move on, except from a boss, which has to be beaten.
+- A dino that falls comes back wounded (half flesh). If it falls again while wounded it is gone. Ranches heal for 10 gold; beating a boss heals everyone.
+- Losing a fight costs one of three lives and pays 30 gold. You move on, except from a boss, which has to be beaten.
 - Killing every enemy, reinforcements included, wins any fight.
 - A rocket that hits does half its damage to enemies next to the target too (`splash` in `gear.gd`).
 - A bomb goes with any other attachments. Once a battle it hits every enemy next to its dino, without a roll. Flyers drop it and fly on. Anything else goes up with it, for twice the damage, and counts as fallen. Bombs and splash never hurt your own side.
 - Every kind of dino has an ability of its own, and a Primal Implant that improves it, always in stock at tech shops. `scripts/ability.gd` lists them all with their numbers; the rules are in `match.gd`. In a dino's gear the implant is `implant`, with a single tier.
+- Three groups beat each other in a circle, in melee only: packs (raptor, compy) beat titans (T-rex, spino, brachio), titans beat plated dinos (stego, ankylo), and those beat packs. The groups are `GROUPS` in `catalog.gd` and the numbers `SWARM`, `CRUSH` and `SPIKED_HIDE` in `match.gd`. Small changes to them swing battles a lot.
+- Once the computer has activated all its dinos it starts again, if you still have some left. The turn ends when yours are done. 1v1 battles don't do this (`cycles` in `match.gd`).
 - The run saves after every step on the map. Quitting during a fight restarts that fight.
 
 ## The battle map
@@ -40,6 +42,28 @@ A run crosses one of three made-up worlds, alone or with a friend. Each world ha
 - Every lane is checked to be open to the biggest dinos without getting wet. A map that isn't is thrown away and another is made.
 
 W, A, S and D move the view and the scroll wheel zooms towards the mouse. If a dino acts out of view, the view goes to it.
+
+## Biomes
+
+Each continent's `biome` in `world_atlas.gd` chooses how its battlefields look. It changes nothing else: every biome has the same five kinds of ground, with the same rules. Continents without one, and 1v1, use the meadow. The first continent of every world is always the meadow.
+
+| Biome | Ossara | Gondra | Velucia | Trees are |
+|---|---|---|---|---|
+| Meadow | Karsk | Lowmarch | Saltfangs | conifers |
+| Desert | Sunmere | Ironsteppe | The Drift | cacti |
+| Jungle | Veldrane | Highspire | Stormcrags | broadleaf trees |
+| Mushroom | Mirefall | Duskwold | Coral Veil | giant mushrooms |
+| Volcano | Ashkar | Cindral | Emberlings | charred trees |
+| Frozen | Thornreach | Palewater | Gull Reach | snowy conifers |
+| Scrap (machine graveyard) | The Maw | The Cradle | Deepheart | pylons and antennas |
+
+Lava and coolant count as water, and pylons as trees; the label under the mouse says so.
+
+To add a biome, add its five tiles to `assets/models/terrain/source/build_biomes.py`, build them, and list it in `scripts/biome.gd`:
+
+```
+blender -b --factory-startup --python assets/models/terrain/source/build_biomes.py -- desert
+```
 
 ## Changing a world
 

@@ -95,8 +95,11 @@ func _run() -> void:
 	run.lost = false
 	run.lives = 3
 	run.continent = 0
-	run.gold = 30
+	run.gold = 300
 	run.tech.assign(["servos"])
+	# The fights may have gone badly.
+	while run.roster.size() < 4:
+		run.roster.append(Campaign.new_dino("trex"))
 	run.roster[0]["wounded"] = true
 	run.roster[0]["gear"] = {"laser": 2, "shield": 1}
 	for kind in ["ranch", "tech", "event"]:
@@ -114,7 +117,7 @@ func _run() -> void:
 		await _shot(kind)
 		if kind == "event":
 			battle.screen._act({"type": "choose", "option": 1})
-			_expect(run.shop()["chosen"] == 1 and run.gold == 27, "a scene's choice is made")
+			_expect(run.shop()["chosen"] == 1 and run.gold == 270, "a scene's choice is made")
 			await _shot("event_after")
 		run.leave()
 	battle.screen.show_map()
@@ -200,11 +203,11 @@ func _test_online() -> void:
 	session.set_process(false)
 	var land := Terrain.new()
 	land.generate(4)
-	var setup := {"type": "setup", "names": ["A", "B"], "terrain": land.to_bytes(), "budget": 40, "seconds": 60}
+	var setup := {"type": "setup", "names": ["A", "B"], "terrain": land.to_bytes(), "budget": 400, "seconds": 60}
 	_expect(battle._on_setup(setup) and battle.phase == Battle.Phase.PREP and not battle.screen.visible, "online opens for choosing")
 	battle._buy_dino("trex")
 	battle._fit_gear("laser")
-	_expect(battle.gold == 40 - 6 - 3 and battle.roster.size() == 1, "online armies are bought with the budget")
+	_expect(battle.gold == 400 - Catalog.cost("trex") - Gear.spent("laser", 1) and battle.roster.size() == 1, "online armies are bought with the budget")
 	_expect(battle._on_setup(setup) and battle.roster.size() == 1, "reconnecting keeps the army")
 	var game := Match.new(land, 1)
 	var theirs := {"id": "raptor", "hex": land.cells.keys().filter(func(hex: Vector2i) -> bool: return hex.x == 20 and land.is_open(hex))[0], "gear": {}}
@@ -286,12 +289,12 @@ func _bones() -> void:
 	var run := Campaign.begin(["battery"], 11, "gondra")
 	run.saves = false
 	run.world[0][0][0]["objective"] = "defend"
-	run.roster.assign(["trex", "trike"].map(func(id: String) -> Dictionary: return Campaign.new_dino(id)))
+	run.roster.assign(Catalog.TYPES.keys().map(func(id: String) -> Dictionary: return Campaign.new_dino(id)))
 	run.travel(0)
 	var old := battle.screen.run
 	battle.screen.run = run
 	battle._start_mission(run)
-	for i in 2:
+	for i in run.roster.size():
 		var u := battle.units[i]
 		u.fighter.hp = 0.0
 		battle._show_hurt(u, 10.0, true)

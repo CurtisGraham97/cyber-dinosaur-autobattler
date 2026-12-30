@@ -3,7 +3,6 @@ extends RefCounted
 # One dino's stats and state, with no graphics. Match changes it; Unit draws it.
 
 const LAYERS := ["shield", "armour", "flesh"]
-const BRISTLE_DAMAGE := 0.6  # Share of damage that gets through while bristling.
 
 var index := 0
 var type_id := ""
@@ -59,7 +58,7 @@ var acted: bool:
 var stunned := false
 # Moves further, and stuns on its first hit.
 var charging := false
-# Plates up and spikes out: harder to hurt, and attacks that miss hurt the attacker.
+# Plates up and spikes out: harder to hurt up close, and melee attacks that miss hurt the attacker.
 var bristling := false
 # These wear off at the end of its next activation: a shorter move, and how much less likely it
 # is to hit, in percent.
@@ -116,7 +115,7 @@ func _init(entry: Dictionary, p_side: int) -> void:
 	if weapon != "":
 		var w: Dictionary = Gear.ITEMS[weapon]
 		weapon_tier = gear[weapon]
-		shot_power *= w["power"][weapon_tier - 1]
+		shot_power = Gear.shot_damage(weapon, weapon_tier, type_id, attack) / attack
 		shot_range = maxi(shot_range, w["range"])
 		shot_aim = w["accuracy"] - accuracy
 		splash = w.get("splash", 0.0)
@@ -164,11 +163,6 @@ func is_shaken() -> bool:
 	return stunned or slowed or blinded > 0
 
 
-# How much of a hit it feels, before its layers.
-func _exposure() -> float:
-	return BRISTLE_DAMAGE if bristling else 1.0
-
-
 func alive() -> bool:
 	return hp > 0.0
 
@@ -177,7 +171,6 @@ func alive() -> bool:
 # carries on to the next one, with that layer's multiplier. Returns the total lost.
 func take_damage(amount: float, vs: Dictionary) -> float:
 	var before := shield + armour + hp
-	amount *= _exposure()
 	var absorbed := minf(shield, amount * vs["shield"])
 	shield -= absorbed
 	amount -= absorbed / vs["shield"]
@@ -190,4 +183,4 @@ func take_damage(amount: float, vs: Dictionary) -> float:
 
 # How much raw damage it would take to kill this from a given kind of attack.
 func toughness(vs: Dictionary) -> float:
-	return (shield / vs["shield"] + armour / vs["armour"] + hp / vs["flesh"]) / _exposure()
+	return shield / vs["shield"] + armour / vs["armour"] + hp / vs["flesh"]

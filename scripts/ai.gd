@@ -163,7 +163,7 @@ static func _ability_choice(game: Mission, f: Fighter, from: Vector2i) -> Array:
 
 # What some flesh back is worth to a dino.
 static func _heal_value(f: Fighter, amount: float) -> float:
-	return minf(amount, f.max_hp - f.hp) / (f.max_hp + f.max_shield + f.max_armour) * Catalog.cost(f.type_id) * HEAL_VALUE
+	return minf(amount, f.max_hp - f.hp) / (f.max_hp + f.max_shield + f.max_armour) * Catalog.worth(f.type_id) * HEAL_VALUE
 
 
 static func _pounce_choice(game: Mission, f: Fighter, from: Vector2i, used: int) -> Array:
@@ -226,16 +226,17 @@ static func _attack_value(game: Mission, f: Fighter, target: Fighter, from: Vect
 	var power := game.strength(f, from, used, ranged)
 	var vs := f.vs(ranged)
 	var chance := game.hit_chance(f, target, from, ranged) / 100.0
-	var value := chance * _damage_value(game, target, power * game.herd_share(f, target, ranged), vs)
+	var value := chance * _damage_value(game, target, power * game.felt_share(f, target, ranged), vs)
 	if not ranged:
 		for other in game.swept(f, target, from):
-			value += game.hit_chance(f, other, from) / 100.0 * _damage_value(game, other, power, vs)
+			value += game.hit_chance(f, other, from) / 100.0 * _damage_value(game, other, power * game.felt_share(f, other, false), vs)
 	elif f.splash > 0.0:
 		for other in game.in_blast(f, target.hex):
 			if other != target:
 				value += chance * _damage_value(game, other, power * f.splash, vs)
-	if target.bristling:
-		value -= ((1.0 - chance) * Match.BRISTLE_REFLECT + chance * target.value("spikes") / 100.0) * minf(power / f.toughness(Match.BOMB_LAYERS), 1.0) * Catalog.cost(f.type_id)
+	var back := (1.0 - chance) * game.thorns(f, target, ranged, false) + chance * game.thorns(f, target, ranged, true)
+	if back > 0.0:
+		value -= back * minf(power / f.toughness(Match.BOMB_LAYERS), 1.0) * Catalog.worth(f.type_id)
 	if game.terrain.cells[from] == Terrain.TREES:
 		value += COVER_VALUE
 	return value + HEIGHT_VALUE * game.terrain.heights[from]
@@ -244,7 +245,7 @@ static func _attack_value(game: Mission, f: Fighter, target: Fighter, from: Vect
 # The share of a dino an amount of damage destroys, by what it is worth.
 static func _damage_value(game: Mission, target: Fighter, amount: float, vs: Dictionary) -> float:
 	var share := minf(amount / target.toughness(vs), 1.0)
-	var worth := Catalog.cost(target.type_id) * game.target_value(target)
+	var worth := Catalog.worth(target.type_id) * game.target_value(target)
 	return share * worth + (KILL_BONUS * worth if share >= 1.0 else 0.0)
 
 
@@ -258,5 +259,5 @@ static func _bomb_value(game: Mission, f: Fighter, from: Vector2i) -> float:
 		if f.boss or f == game.carrier:
 			return -INF
 		var left := (f.hp + f.shield + f.armour) / (f.max_hp + f.max_shield + f.max_armour)
-		value -= (Catalog.cost(f.type_id) + Gear.value(f.gear) * 0.5) * left
+		value -= (Catalog.worth(f.type_id) + Gear.value(f.gear) * 0.5 / Catalog.GOLD_PER_POINT) * left
 	return value

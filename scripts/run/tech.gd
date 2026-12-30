@@ -6,14 +6,14 @@ extends RefCounted
 # when the next boss falls.
 
 const TYPES := {
-	"targeting": {"name": "Targeting Array", "cost": 9, "info": "All dinos: +6% accuracy."},
-	"servos": {"name": "Servo Legs", "cost": 11, "info": "All dinos: +1 move."},
-	"claws": {"name": "Monofilament Claws", "cost": 11, "info": "All dinos: +15% damage."},
-	"hide": {"name": "Nanoweave Hide", "cost": 10, "info": "All dinos: +20% flesh."},
-	"barrier": {"name": "Barrier Projector", "cost": 11, "info": "All dinos: +10 shield."},
-	"camouflage": {"name": "Active Camouflage", "cost": 9, "info": "All dinos are 6% harder to hit."},
-	"medbay": {"name": "Field Medbay", "cost": 8, "info": "Wounded dinos recover after every victory."},
-	"bonds": {"name": "War Bonds", "cost": 7, "info": "+2 gold for every victory."},
+	"targeting": {"name": "Targeting Array", "cost": 90, "info": "All dinos: +6% accuracy."},
+	"servos": {"name": "Servo Legs", "cost": 110, "info": "All dinos: +1 move."},
+	"claws": {"name": "Monofilament Claws", "cost": 110, "info": "All dinos: +15% damage."},
+	"hide": {"name": "Nanoweave Hide", "cost": 100, "info": "All dinos: +20% flesh."},
+	"barrier": {"name": "Barrier Projector", "cost": 110, "info": "All dinos: +10 shield."},
+	"camouflage": {"name": "Active Camouflage", "cost": 90, "info": "All dinos are 6% harder to hit."},
+	"medbay": {"name": "Field Medbay", "cost": 80, "info": "Wounded dinos recover after every victory."},
+	"bonds": {"name": "War Bonds", "cost": 70, "info": "+20 gold for every victory."},
 }
 
 const CONDITIONS := {

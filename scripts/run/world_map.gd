@@ -11,7 +11,7 @@ signal hovered(text: String)
 const SHOPS := {
 	"ranch": {"name": "Ranch", "color": Color(0.65, 0.9, 0.35), "info": "Buy dinos, sell them and heal the wounded."},
 	"tech": {"name": "Tech shop", "color": Color(0.35, 0.95, 0.95), "info": "Buy attachments for your dinos and upgrades for the whole army."},
-	"mystery": {"name": "Mystery", "color": Color(0.85, 0.6, 1.0), "info": "It could be a fight, a shop or something stranger. A surprise fight pays 2 gold extra."},
+	"mystery": {"name": "Mystery", "color": Color(0.85, 0.6, 1.0), "info": "It could be a fight, a shop or something stranger. A surprise fight pays 20 gold extra."},
 	"event": {"name": "Mystery", "color": Color(0.85, 0.6, 1.0), "info": "You have been here."},
 }
 const SEA := Rig.SCREEN

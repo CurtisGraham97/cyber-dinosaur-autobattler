@@ -5,6 +5,7 @@ How a dinosaur must be delivered so the game can load it without special cases.
 ## Files
 
 - Game model: `assets/models/<id>/<id>.glb`. Models the game does not load, such as the `*_base` and `*_rigged` folders, are in `unused_assets/models/` and stay as they are.
+- Mechanical stages: `assets/models/<id>/<id>_tier1.glb`, `_tier2`, `_tier3` and `<id>_mech.glb`. The game shows them in place of the living dino as it is fitted out: one stage for each attachment or upgrade, and the full machine from the fourth on (`STAGES` in `scripts/figure.gd`). They need the same size, bones and clips as `<id>.glb`. Their sources are in `unused_assets/models/<id>_mech/` and `mech_tiers_source/`. Import their textures with compression mode "VRAM Compressed", high quality on, and "Normal Map" on for the normals, or they fill the graphics card.
 - Sources (blend, build scripts, textures): `assets/models/<id>/source/`, containing an empty `.gdignore`.
 - Preview renders: `assets/concept/<id>/`. Git ignores them, so they stay on the PC that made them.
 - `<id>` is one of: `compy raptor ankylo stego ptera dilo pachy trike spino brachio trex`. The Utahraptor is `raptor`.

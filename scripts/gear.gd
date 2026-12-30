@@ -6,25 +6,37 @@ extends RefCounted
 const MAX_TIER := 3
 const NUMERALS := ["", "I", "II", "III"]
 
-# Weapons give a dino a ranged attack, or improve the one it has. "power" is its damage at each
-# tier as a multiple of the dino's own attack, "vs" multiplies damage
+# Weapons give a dino a ranged attack, or improve the one it has. "damage" is what the gun does
+# at each tier, and GUN_SHARE of the dino's own attack is added to it. "vs" multiplies damage
 # against each layer, "range" is in hexes. "accuracy" replaces that of its own ranged attack. "splash" is the share of a hit that
 # enemies next to the target take as well. Defences: "amount" is what each tier adds in total to that layer.
 # The implant has a single tier, and does something different for each kind of dino; see Ability.
 # The bomb goes off once a battle and always hits, for "damage" to every enemy next to the dino.
 const ITEMS := {
-	"laser": {"name": "Laser", "good_vs": "shield", "costs": [3, 4, 5], "range": 3, "accuracy": 75, "power": [1.5, 2.1, 3.0], "vs": {"shield": 1.8, "armour": 0.7, "flesh": 0.8}, "color": Color(0.3, 0.9, 1.0)},
-	"rockets": {"name": "Rockets", "good_vs": "armour", "costs": [3, 4, 5], "range": 4, "accuracy": 60, "splash": 0.5, "power": [1.8, 2.5, 3.6], "vs": {"shield": 0.7, "armour": 1.8, "flesh": 0.8}, "color": Color(1.0, 0.6, 0.2)},
-	"shredder": {"name": "Shredder", "good_vs": "flesh", "costs": [3, 4, 5], "range": 2, "accuracy": 70, "power": [1.5, 2.1, 3.0], "vs": {"shield": 0.7, "armour": 0.7, "flesh": 1.5}, "color": Color(1.0, 0.35, 0.4)},
-	"plasma": {"name": "Plasma", "good_vs": "all", "costs": [3, 4, 5], "range": 3, "accuracy": 70, "power": [1.5, 2.1, 3.0], "vs": {"shield": 1.1, "armour": 1.1, "flesh": 1.1}, "color": Color(0.8, 0.5, 1.0)},
-	"shield": {"name": "Shield", "costs": [2, 3, 4], "amount": [20.0, 45.0, 80.0]},
-	"armour": {"name": "Armour", "costs": [2, 3, 4], "amount": [20.0, 45.0, 80.0]},
-	"flesh": {"name": "Flesh", "costs": [2, 3, 4], "amount": [20.0, 45.0, 80.0]},
-	"bomb": {"name": "Bomb", "costs": [2, 3, 4], "damage": [30.0, 50.0, 80.0]},
-	"implant": {"name": "Primal Implant", "costs": [4]},
+	"laser": {"name": "Laser", "good_vs": "shield", "costs": [20, 30, 40], "range": 3, "accuracy": 75, "damage": [9.0, 13.0, 18.0], "vs": {"shield": 1.8, "armour": 0.7, "flesh": 0.8}, "color": Color(0.3, 0.9, 1.0)},
+	"rockets": {"name": "Rockets", "good_vs": "armour", "costs": [20, 30, 40], "range": 4, "accuracy": 60, "splash": 0.5, "damage": [10.0, 14.0, 20.0], "vs": {"shield": 0.7, "armour": 1.8, "flesh": 0.8}, "color": Color(1.0, 0.6, 0.2)},
+	"shredder": {"name": "Shredder", "good_vs": "flesh", "costs": [20, 30, 40], "range": 2, "accuracy": 70, "damage": [9.0, 13.0, 18.0], "vs": {"shield": 0.7, "armour": 0.7, "flesh": 1.5}, "color": Color(1.0, 0.35, 0.4)},
+	"plasma": {"name": "Plasma", "good_vs": "all", "costs": [20, 30, 40], "range": 3, "accuracy": 70, "damage": [9.0, 13.0, 18.0], "vs": {"shield": 1.1, "armour": 1.1, "flesh": 1.1}, "color": Color(0.8, 0.5, 1.0)},
+	"shield": {"name": "Shield", "costs": [20, 30, 40], "amount": [20.0, 45.0, 80.0]},
+	"armour": {"name": "Armour", "costs": [20, 30, 40], "amount": [20.0, 45.0, 80.0]},
+	"flesh": {"name": "Flesh", "costs": [20, 30, 40], "amount": [20.0, 45.0, 80.0]},
+	"bomb": {"name": "Bomb", "costs": [20, 30, 40], "damage": [30.0, 50.0, 80.0]},
+	"implant": {"name": "Primal Implant", "costs": [40]},
 }
 # Flyers drop their bomb and fly on. Anything else goes up with it, for this much more damage.
 const KAMIKAZE := 2.0
+# How much of a dino's own attack goes into its gun's shots. It fires as well as biting, so this
+# is small, or big dinos would kill anything with one shot. One that can already shoot adds
+# more, so that a gun is never worse than what it had.
+const GUN_SHARE := 0.25
+const OWN_SHOT_SHARE := 0.5
+
+
+# The damage of a gun's shot, before what it is good against, from a kind of dino with this attack.
+static func shot_damage(item: String, tier: int, id: String, attack: float) -> float:
+	var own: Dictionary = Catalog.get_type(id).get("shot", {})
+	var share: float = GUN_SHARE if own.is_empty() else OWN_SHOT_SHARE * own["attack"] / Catalog.get_type(id)["attack"]
+	return ITEMS[item]["damage"][tier - 1] + attack * share
 
 
 static func is_weapon(item: String) -> bool:
@@ -72,6 +84,14 @@ static func value(gear: Dictionary) -> int:
 	var total := 0
 	for item in gear:
 		total += spent(item, gear[item])
+	return total
+
+
+# Attachments and the upgrades made to them, all counted together: a Laser III and a Shield I are 4.
+static func count(gear: Dictionary) -> int:
+	var total := 0
+	for item in gear:
+		total += gear[item]
 	return total
 
 

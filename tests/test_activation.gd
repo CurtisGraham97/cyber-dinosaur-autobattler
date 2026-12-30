@@ -15,7 +15,10 @@ func _initialize() -> void:
 	_test_acting()
 	_test_range()
 	_test_pack()
+	_test_cycling()
 	_test_bristle()
+	_test_bristle_at_range()
+	_test_bristle_swept()
 	_test_reflecting()
 	_test_computer()
 	_test_sending()
@@ -23,7 +26,7 @@ func _initialize() -> void:
 	quit(failures)
 
 
-# A battle on flat grass between [id, hex] entries. Every attack rolls `roll`.
+# A battle on flat grass between [id, hex, gear] entries. Every attack rolls `roll`.
 func _stage(mine: Array, theirs: Array, roll := 1, objective := "") -> Match:
 	var land := Terrain.new()
 	for hex in Terrain.hexes():
@@ -33,7 +36,7 @@ func _stage(mine: Array, theirs: Array, roll := 1, objective := "") -> Match:
 	game.roller = func() -> int: return roll
 	for side in 2:
 		for entry in [mine, theirs][side]:
-			game.add(Fighter.new({"id": entry[0], "hex": entry[1], "gear": {}}, side))
+			game.add(Fighter.new({"id": entry[0], "hex": entry[1], "gear": entry[2] if entry.size() > 2 else {}}, side))
 	game.start()
 	return game
 
@@ -117,8 +120,57 @@ func _test_pack() -> void:
 	_expect(bonus.call(0) == each, "the dead don't help")
 
 
+# Who acts, as "side:dino", until the turn is over. Everyone just ends their go.
+func _order(game: Match) -> Array:
+	var order := []
+	var now := game.turn
+	while game.turn == now and game.winner == Match.PLAYING:
+		var f := game.living(game.side).filter(func(o: Fighter) -> bool: return o.ready)[0] as Fighter
+		order.append("%d:%d" % [game.side, f.index])
+		game.apply({"type": "end", "unit": f.index}, game.side)
+	return order
+
+
+# The computer's dinos start again once all have been, until the player's are done too.
+func _test_cycling() -> void:
+	var five := range(5).map(func(i: int) -> Array: return ["raptor", Vector2i(3, 8 + i)])
+	var two := range(2).map(func(i: int) -> Array: return ["trex", Vector2i(23, 8 + i)])
+	var game := _stage(five, two, 1, "defend")
+	game.cycles = [false, true]
+	_expect(_order(game) == ["0:0", "1:5", "0:1", "1:6", "0:2", "1:5", "0:3", "1:6", "0:4"], "the computer goes round again")
+	_expect(game.turn == 2 and game.side == 1 and _order(game) == ["1:5", "0:0", "1:6", "0:1", "1:5", "0:2", "1:6", "0:3", "1:5", "0:4"], "and the next turn")
+	# It carries on from where it was, rather than starting with the same dino.
+	_expect(game.side == 1 and not game.fighters[5].ready and game.fighters[6].ready, "part-way round carries over")
+	_expect(_stage(five, two, 1, "defend").cycles == [false, true], "missions let the computer")
+	game = _stage(five, two)
+	_expect(_order(game) == ["0:0", "1:5", "0:1", "1:6", "0:2", "0:3", "0:4"], "but not a battle between players")
+	game = _stage(two, five, 1, "defend")
+	_expect(_order(game) == ["0:0", "1:2", "0:1", "1:3", "1:4", "1:5", "1:6"], "nor the player: they wait")
+	game = _stage(five.slice(0, 2), two, 1, "defend")
+	_expect(_order(game) == ["0:0", "1:2", "0:1", "1:3"] and game.side == 1, "equal armies are as before")
+	# A stun costs a go, even with nobody else to act.
+	game = _stage(five, two.slice(0, 1), 1, "defend")
+	game.apply({"type": "end", "unit": 0}, 0)
+	game.fighters[5].stunned = true
+	game.apply({"type": "end", "unit": 5}, 1)
+	game.apply({"type": "end", "unit": 1}, 0)
+	_expect(game.side == 0 and not game.fighters[5].stunned, "stunned, it misses one")
+	game.apply({"type": "end", "unit": 2}, 0)
+	_expect(game.side == 1, "and only one")
+	# Half-way through can be saved and sent.
+	var copy := _stage(five, two.slice(0, 1), 1, "defend")
+	_expect(copy.load_state(game.to_state()) and copy.to_state() == game.to_state() and _order(copy) == _order(game), "and carried on from")
+	# Reinforcements are ready when they arrive.
+	game = _stage(five, two, 1, "defend")
+	(game as Mission).arrivals[2] = [{"id": "compy", "hex": Vector2i.ZERO, "gear": {}}]
+	_order(game)
+	_expect(game.fighters.size() == 8 and game.fighters[7].ready, "newcomers can act")
+	game.apply({"type": "end", "unit": 7}, 1)
+	_expect(not game.fighters[7].ready, "once")
+
+
 func _test_bristle() -> void:
-	var game := _stage([["stego", MIDDLE], ["raptor", Vector2i(8, 5)]], [["trex", Vector2i(14, 13)]])
+	var game := _stage([["stego", MIDDLE], ["raptor", Vector2i(8, 5)]], [["trike", Vector2i(14, 13)]])
 	var stego := game.fighters[0]
 	var foe := game.fighters[2]
 	_expect(game.check({"type": "bristle", "unit": 1}, 0) != "", "only a stegosaurus can")
@@ -130,7 +182,7 @@ func _test_bristle() -> void:
 	game.apply({"type": "end", "unit": 0}, 0)
 	game.apply({"type": "attack", "unit": 2, "target": 0}, 1)
 	var braced := _lost(stego)
-	var plain := _stage([["stego", MIDDLE]], [["trex", Vector2i(14, 13)]])
+	var plain := _stage([["stego", MIDDLE]], [["trike", Vector2i(14, 13)]])
 	plain.apply({"type": "end", "unit": 0}, 0)
 	plain.apply({"type": "attack", "unit": 1, "target": 0}, 1)
 	_expect(braced > 0.0 and braced < _lost(plain.fighters[0]), "and to hurt: %d, not %d" % [braced, _lost(plain.fighters[0])])
@@ -145,8 +197,45 @@ func _test_bristle() -> void:
 	_expect(not stego.bristling, "until its next go")
 
 
+# Bristling does nothing about shots, blasts or bombs.
+func _test_bristle_at_range() -> void:
+	for roll in [1, 100]:
+		var seen := []
+		for braced in [false, true]:
+			var game := _stage([["stego", MIDDLE]], [["trike", Vector2i(14, 13), {"laser": 1}]], roll)
+			game.apply({"type": "bristle" if braced else "end", "unit": 0}, 0)
+			if braced:
+				game.apply({"type": "end", "unit": 0}, 0)
+			_expect(game.fighters[0].bristling == braced, "set up")
+			var chance := game.hit_chance(game.fighters[1], game.fighters[0], game.fighters[1].hex, true)
+			var events := game.apply({"type": "attack", "unit": 1, "target": 0, "ranged": true}, 1)
+			seen.append([chance, _lost(game.fighters[0]), _lost(game.fighters[1]), events[0]["reflected"]])
+		_expect(seen[0] == seen[1] and seen[1][3] == 0.0 and (seen[1][1] > 0.0) == (roll == 1), "a shot ignores bristling: %s" % [seen])
+	var game := _stage([["stego", MIDDLE]], [["trike", Vector2i(14, 13)]])
+	var stego := game.fighters[0]
+	stego.bristling = true
+	_expect(game.felt_share(game.fighters[1], stego, false) == Match.BRISTLE_DAMAGE and game.felt_share(game.fighters[1], stego, true) == 1.0, "only melee is softened")
+	game._hurt([stego] as Array[Fighter], 10.0, Match.BOMB_LAYERS)
+	_expect(is_equal_approx(_lost(stego), 10.0), "a bomb is felt in full")
+
+
+# A tail that catches a bristling dino beside its target is melee too.
+func _test_bristle_swept() -> void:
+	var lost := []
+	for braced in [false, true]:
+		var game := _stage([["raptor", Vector2i(14, 13)], ["stego", Vector2i(14, 12)]], [["ankylo", MIDDLE]])
+		for spot in Hex.neighbours(MIDDLE):
+			if Hex.distance(spot, game.fighters[0].hex) == 1:
+				game.fighters[1].hex = spot
+		game.fighters[1].bristling = braced
+		var events: Array[Dictionary] = []
+		game._attack(game.fighters[2], game.fighters[0], false, events)
+		lost.append(_lost(game.fighters[1]))
+	_expect(lost[0] > 0.0 and is_equal_approx(lost[1], lost[0] * Match.BRISTLE_DAMAGE), "a tail sweep is softened: %s" % [lost])
+
+
 func _test_reflecting() -> void:
-	var sides := [[["stego", MIDDLE]], [["trex", Vector2i(14, 13)], ["compy", Vector2i(20, 20)]]]
+	var sides := [[["stego", MIDDLE]], [["trike", Vector2i(14, 13)], ["compy", Vector2i(20, 20)]]]
 	var game := _stage(sides[0], sides[1], 100)
 	game.apply({"type": "end", "unit": 0}, 0)
 	var events := game.apply({"type": "attack", "unit": 1, "target": 0}, 1)

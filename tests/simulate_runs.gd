@@ -39,7 +39,7 @@ func _play(run: Campaign, no_lose: bool) -> void:
 		var row: Array = run.rows_here()[run.row + 1]
 		var options := run.choices()
 		var shops := options.filter(func(n: int) -> bool: return row[n]["kind"] in ["ranch", "tech"])
-		run.travel(shops.pick_random() if not shops.is_empty() and run.gold >= 7 else options.pick_random())
+		run.travel(shops.pick_random() if not shops.is_empty() and run.gold >= 70 else options.pick_random())
 		match run.stop()["kind"]:
 			"ranch":
 				for player in run.players:
@@ -67,7 +67,7 @@ func _visit_ranch(run: Campaign) -> void:
 		for slot in Campaign.RANCH_SIZE:
 			if run.army().size() < 10:
 				run.act(run.me, {"type": "buy", "index": slot})
-		if run.gold < 6 or run.army().size() >= 10:
+		if run.gold < 60 or run.army().size() >= 10:
 			break
 		run.act(run.me, {"type": "reroll"})
 

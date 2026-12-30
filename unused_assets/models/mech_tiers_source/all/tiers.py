@@ -33,7 +33,7 @@ for o in list(bpy.data.objects):
     if o.type in ("MESH", "ARMATURE") and not o.name.startswith("Stage"): bpy.data.objects.remove(o)
 for a in list(bpy.data.actions): bpy.data.actions.remove(a)
 bpy.ops.outliner.orphans_purge(do_recursive=True); S.render.fps = 30
-a2, mo = load(os.path.join(ROOT, "unused_assets/models/%s_mech/%s_mech.glb" % (ID, ID))); mm = list(mo.data.materials); MQ = index(grab(mo, 0)); bpy.data.objects.remove(mo); bpy.data.objects.remove(a2)
+a2, mo = load(os.path.join(ROOT, "assets/models/%s/%s_mech.glb" % (ID, ID))); mm = list(mo.data.materials); MQ = index(grab(mo, 0)); bpy.data.objects.remove(mo); bpy.data.objects.remove(a2)
 for a in list(bpy.data.actions): bpy.data.actions.remove(a)
 arm, fo = load(os.path.join(ROOT, "assets/models/%s/%s.glb" % (ID, ID))); fm = list(fo.data.materials); arm.name = arm.data.name = ID + "_rig"
 BO = {b.name: (np.array((arm.matrix_world @ b.head_local)[:]), np.array((arm.matrix_world @ b.tail_local)[:])) for b in arm.data.bones}; ALL = list(BO)

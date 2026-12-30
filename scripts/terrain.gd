@@ -58,6 +58,8 @@ const NOTHING := 255
 static var _all: Array[Vector2i] = []
 
 var map_seed := 0
+# How it looks; see biome.gd. It changes nothing else.
+var biome := Biome.DEFAULT
 var cells := {}
 var heights := {}
 # Cliff tops that can't be reached on foot. Flyers can cross them, but not stop there.
@@ -178,7 +180,7 @@ func is_open(hex: Vector2i) -> bool:
 
 # What to call a hex.
 func describe(hex: Vector2i) -> String:
-	return "%s, %d m high" % ["Cliff, too steep to climb" if cut_off.has(hex) else NAMES[cells[hex]], heights[hex]]
+	return "%s, %d m high" % ["Cliff, too steep to climb" if cut_off.has(hex) else Biome.ground_name(biome, cells[hex]), heights[hex]]
 
 
 # --- Generation

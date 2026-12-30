@@ -5,7 +5,8 @@ extends RefCounted
 # after them, up to its move in all. Anything else it does (a bomb, its ability, an objective)
 # takes the place of both attacks, except that a pounce is only its melee attack and a spit
 # only its ranged one. When every dino has been activated a new
-# turn starts, and the other side goes first.
+# turn starts, and the other side goes first. A side that `cycles` doesn't wait for that: once
+# all of its dinos have been activated they start again, for as long as the other side has some left.
 #
 # Everything happens through commands, so that a player, the computer or a remote client
 # are all held to the same rules:
@@ -30,12 +31,17 @@ const DISTANCE_PENALTY := 5  # Per hex beyond the first.
 const HEIGHT_BONUS := 5  # Per full 5 m above the target.
 const TREE_COVER := 20
 const CROWDED := 50  # Off a ranged attack with an enemy right next to the shooter.
-# While a dino bristles: how much harder it is to hit, and the share of a missed attack's
-# damage that the attacker takes. Fighter.BRISTLE_DAMAGE is what gets through.
+# While a dino bristles, against melee attacks only: how much harder it is to hit, the share of
+# the damage that gets through, and the share of a missed attack's that the attacker takes.
 const BRISTLE_COVER := 20
+const BRISTLE_DAMAGE := 0.6
 const BRISTLE_REFLECT := 0.5
-# How much less a dino in a herd takes from a melee attack that is aimed at it alone.
-const HERD_GUARD := 0.4
+# What makes packs beat titans, titans beat plated dinos and those beat packs, all in melee. More
+# damage to a titan for each other pack dino touching it, more damage by a titan to a plated
+# dino, and the share of its own damage that a pack dino takes for attacking a plated one.
+const SWARM := 0.05
+const CRUSH := 0.1
+const SPIKED_HIDE := 0.1
 const BLAST_RADIUS := 1  # Of bombs and splash damage, in hexes. They only hurt the other side.
 const NOWHERE := Vector2i(-99, -99)
 const BOMB_LAYERS := {"shield": 1.0, "armour": 1.0, "flesh": 1.0}
@@ -53,7 +59,12 @@ var roller := Callable()
 # Hexes nobody can stand on or walk through. Always empty online.
 var obstacles := {}
 
+# Which sides activate their dinos again while the other still has some to activate.
+var cycles := [false, false]
+
 var _first_side := 0
+# The side that has started again this turn, or -1.
+var _lapped := -1
 var _rng := RandomNumberGenerator.new()
 
 
@@ -238,7 +249,7 @@ func timeout_command() -> Dictionary:
 
 # Everything that changes during a battle, except the dice.
 func to_state() -> Dictionary:
-	return {"side": side, "turn": turn, "active": active, "winner": winner, "first_side": _first_side,
+	return {"side": side, "turn": turn, "active": active, "winner": winner, "first_side": _first_side, "lapped": _lapped,
 			"fighters": fighters.map(func(f: Fighter) -> Array:
 				return [f.hex, f.hp, f.shield, f.armour, f.used, f.ready, f.stunned, f.charging, f.armed, f.shot, f.struck, f.bristling,
 						f.slowed, f.blinded, f.rest, f.eaten])}
@@ -246,7 +257,7 @@ func to_state() -> Dictionary:
 
 # Returns false, changing nothing, if the state isn't valid. It may come from another computer.
 func load_state(state: Dictionary) -> bool:
-	var limits := {"side": [0, 1], "turn": [1, MAX_TURNS], "active": [-1, fighters.size() - 1], "winner": [PLAYING, DRAW], "first_side": [0, 1]}
+	var limits := {"side": [0, 1], "turn": [1, MAX_TURNS], "active": [-1, fighters.size() - 1], "winner": [PLAYING, DRAW], "first_side": [0, 1], "lapped": [-1, 1]}
 	for key in limits:
 		var value: Variant = state.get(key)
 		if not value is int or value < limits[key][0] or value > limits[key][1]:
@@ -278,6 +289,7 @@ func load_state(state: Dictionary) -> bool:
 	active = state["active"]
 	winner = state["winner"]
 	_first_side = state["first_side"]
+	_lapped = state["lapped"]
 	for i in rows.size():
 		var f := fighters[i]
 		f.hex = rows[i][0]
@@ -528,10 +540,39 @@ func strength(f: Fighter, from: Vector2i, moved: int, ranged := false) -> float:
 	return f.damage(ranged) * (1.0 + extra / 100.0)
 
 
-# The share of an attack's damage that its target feels, if it is in a herd: a single bite only
-# gets hold of one of them. Tails, shots and blasts do it all.
-func herd_share(f: Fighter, target: Fighter, ranged: bool) -> float:
-	return 1.0 - HERD_GUARD if "herd" in target.tags and not ranged and f.value("sweep") == 0 else 1.0
+# How much more an attack does because of who is fighting whom, as a multiple.
+func edge_share(f: Fighter, target: Fighter, ranged: bool) -> float:
+	if ranged:
+		return 1.0
+	if "titan" in f.tags and "plated" in target.tags:
+		return 1.0 + CRUSH
+	if "swarm" in f.tags and "titan" in target.tags:
+		return 1.0 + SWARM * living(f.side).filter(func(o: Fighter) -> bool:
+			return o != f and "swarm" in o.tags and Hex.distance(o.hex, target.hex) == 1).size()
+	return 1.0
+
+
+# Whether bristling helps a dino against an attack. Titans go straight through the spikes.
+func is_braced(f: Fighter, target: Fighter, ranged: bool) -> bool:
+	return target.bristling and not ranged and not "titan" in f.tags
+
+
+# The share of an attack's damage that gets through bristling.
+func bristle_share(f: Fighter, target: Fighter, ranged: bool) -> float:
+	return BRISTLE_DAMAGE if is_braced(f, target, ranged) else 1.0
+
+
+# The share of an attack's damage that comes back at the attacker.
+func thorns(f: Fighter, target: Fighter, ranged: bool, hit: bool) -> float:
+	var most := SPIKED_HIDE if "swarm" in f.tags and "plated" in target.tags and not ranged else 0.0
+	if is_braced(f, target, ranged):
+		most = maxf(most, target.value("spikes") / 100.0 if hit else BRISTLE_REFLECT)
+	return most
+
+
+# The share of an attack's damage that its target feels, for all reasons.
+func felt_share(f: Fighter, target: Fighter, ranged: bool) -> float:
+	return edge_share(f, target, ranged) * bristle_share(f, target, ranged)
 
 
 # The most of an ability that any of a side's dinos next to a hex has, other than one.
@@ -599,7 +640,7 @@ func hit_factors(f: Fighter, target: Fighter, from: Vector2i, ranged := false) -
 		factors.append(["Trees", -TREE_COVER])
 	if "pack" in f.tags:
 		factors.append(["Pack tactics", f.value("pack") * pack_size(f, target)])
-	if target.bristling:
+	if is_braced(f, target, ranged):
 		factors.append(["Bristling", -BRISTLE_COVER])
 	factors.append(["Blinded", -f.blinded])
 	factors.append(["Underfoot", -_beside(from, 1 - f.side, "distract", null)])
@@ -628,7 +669,7 @@ func _attack(f: Fighter, target: Fighter, ranged: bool, events: Array[Dictionary
 			"roll": roll, "hit": roll <= chance, "damage": 0.0, "stunned": false, "killed": false, "splash": [],
 			"missed": [], "reflected": 0.0, "fell": false}
 	if event["hit"]:
-		event["damage"] = target.take_damage(power * herd_share(f, target, ranged), vs)
+		event["damage"] = target.take_damage(power * felt_share(f, target, ranged), vs)
 		event["killed"] = not target.alive()
 		if f.charging and not ranged:
 			f.charging = false
@@ -642,7 +683,7 @@ func _attack(f: Fighter, target: Fighter, ranged: bool, events: Array[Dictionary
 			event["splash"] = _hurt(in_blast(f, target.hex).filter(func(o: Fighter) -> bool: return o != target), power * f.splash, vs)
 	for i in others.size():
 		if roll <= chances[i]:
-			event["splash"] += _hurt([others[i]] as Array[Fighter], power, vs)
+			event["splash"] += _hurt([others[i]] as Array[Fighter], power * felt_share(f, others[i], false), vs)
 		else:
 			event["missed"].append(others[i].index)
 	if f.value("slow") > 0 and not ranged and Hex.distance(f.hex, target.hex) == 1:
@@ -650,11 +691,10 @@ func _attack(f: Fighter, target: Fighter, ranged: bool, events: Array[Dictionary
 			o.slowed = o.slowed or (o.alive() and roll <= (chance if o == target else chances[others.find(o)]))
 	if f.value("recharge") > 0 and (event["killed"] or event["splash"].any(func(hit: Array) -> bool: return hit[2])):
 		f.charging = true
-	if target.bristling:
-		var back := target.value("spikes") / 100.0 if event["hit"] else BRISTLE_REFLECT
-		if back > 0.0:
-			event["reflected"] = f.take_damage(power * back, BOMB_LAYERS)
-			event["fell"] = not f.alive()
+	var back := thorns(f, target, ranged, event["hit"])
+	if back > 0.0:
+		event["reflected"] = f.take_damage(power * back, BOMB_LAYERS)
+		event["fell"] = not f.alive()
 	events.append(event)
 
 
@@ -708,10 +748,28 @@ func _finish(f: Fighter, events: Array[Dictionary]) -> void:
 	if winner != PLAYING:
 		events.append({"type": "over", "winner": winner})
 		return
-	if _has_ready(1 - side):
+	# Once a side has been round again, the turn lasts until the other has been round once.
+	if _lapped != -1 and not _has_ready(1 - _lapped):
+		_new_turn(events)
+	elif _has_ready(1 - side):
 		side = 1 - side
 	elif not _has_ready(side):
 		_new_turn(events)
+	elif cycles[1 - side]:
+		_lapped = 1 - side
+		_refresh(_lapped)
+		# They may all be stunned.
+		if _has_ready(_lapped):
+			side = _lapped
+
+
+# Get a side's dinos ready to be activated again.
+func _refresh(p_side: int) -> void:
+	for f in fighters:
+		if f.side == p_side:
+			f.ready = f.alive() and not f.stunned
+			f.stunned = false
+			f.rest = maxi(f.rest - 1, 0)
 
 
 func _new_turn(events: Array[Dictionary]) -> void:
@@ -721,10 +779,14 @@ func _new_turn(events: Array[Dictionary]) -> void:
 		return
 	turn += 1
 	_first_side = 1 - _first_side
-	for f in fighters:
-		f.ready = f.alive() and not f.stunned
-		f.stunned = false
-		f.rest = maxi(f.rest - 1, 0)
+	# A side part-way round again carries on from there, and the sides keep taking turns.
+	if _lapped != -1 and _has_ready(_lapped):
+		_first_side = 1 - side
+		_refresh(1 - _lapped)
+	else:
+		_refresh(0)
+		_refresh(1)
+	_lapped = -1
 	side = _first_side if _has_ready(_first_side) else 1 - _first_side
 	events.append({"type": "turn", "turn": turn})
 	for f in fighters:

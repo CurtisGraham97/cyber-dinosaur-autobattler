@@ -5,13 +5,6 @@ extends Node3D
 # (see `project`).
 # World axes: x and z are ground metres, y is height.
 
-const TILES := {
-	Terrain.GRASS: "res://assets/models/terrain/hex_grass.glb",
-	Terrain.ROCK: "res://assets/models/terrain/hex_rock.glb",
-	Terrain.SAND: "res://assets/models/terrain/hex_sand.glb",
-	Terrain.WATER: "res://assets/models/terrain/hex_water.glb",
-	Terrain.TREES: "res://assets/models/terrain/hex_trees.glb",
-}
 const TILE_DEPTH := 5.0
 const SCREEN := Vector2(1280, 720)
 # The part of the screen the map is fitted to when zoomed right out, clear of the HUD.
@@ -44,7 +37,9 @@ var _corners := PackedVector3Array()
 # come in front of it.
 var _pivot := Vector3.INF
 
+# The tile models of the biome being shown.
 var _meshes := {}
+var _biome := ""
 var _tiles := Node3D.new()
 var _zones := Node3D.new()
 var _highlights := Node3D.new()
@@ -53,9 +48,6 @@ var _marker := MeshInstance3D.new()
 
 
 func _ready() -> void:
-	for type in TILES:
-		_meshes[type] = _load_mesh(TILES[type])
-
 	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
 	camera.far = 500.0
 	add_child(camera)
@@ -97,8 +89,12 @@ func build(p_terrain: Terrain) -> void:
 	for child in _tiles.get_children() + _zones.get_children():
 		child.queue_free()
 
+	if _biome != terrain.biome:
+		_biome = terrain.biome
+		for type in Terrain.NAMES:
+			_meshes[type] = _load_mesh(Biome.tile(_biome, type))
 	var placed := {}
-	for type in TILES:
+	for type in Terrain.NAMES:
 		placed[type] = []
 	for hex in terrain.cells:
 		var turn := Basis(Vector3.UP, PI / 3.0 * (hash(hex) % 6))

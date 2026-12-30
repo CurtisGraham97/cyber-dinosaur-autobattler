@@ -246,13 +246,13 @@ func _scene() -> void:
 	await _wait(0.3)
 	_expect(game.stage == "event", "nobody leaves without choosing")
 	var purses := game.run.purses.duplicate()
-	# The wreck pays 4 gold for its second choice. Elsewhere, anything open will do.
+	# The wreck pays 40 gold for its second choice. Elsewhere, anything open will do.
 	var wreck: bool = game.run.stop()["event"] == "wreck"
 	var pick := func(b: Battle) -> int: return range(b.run.scene()["options"].size()).filter(b.run.can_choose)[-1]
 	var choice: int = pick.call(games[GUEST])
 	games[GUEST].screen._act({"type": "choose", "option": choice})
 	await _until(func() -> bool: return games[HOST].run.stop()["shops"][GUEST]["chosen"] == choice, "the other player's choice is shown")
-	_expect((not wreck or game.run.purses[GUEST] == purses[GUEST] + 4) and game.run.purses[HOST] == purses[HOST] and not game.run.can_leave(HOST), "a choice is for one player")
+	_expect((not wreck or game.run.purses[GUEST] == purses[GUEST] + 40) and game.run.purses[HOST] == purses[HOST] and not game.run.can_leave(HOST), "a choice is for one player")
 	await _shot("coop_event")
 	games[HOST].screen._act({"type": "choose", "option": pick.call(games[HOST])})
 	await _until(func() -> bool: return game.run.can_leave(HOST), "both choose")
@@ -348,14 +348,14 @@ func _drop_guest() -> void:
 
 # A 1v1 over the same connection.
 func _skirmish() -> void:
-	games[HOST].lobby._gold = 85
+	games[HOST].lobby._gold = 850
 	await _connect_players(func() -> void: games[HOST].lobby._host())
-	_expect(_all(func(b: Battle) -> bool: return b.gold == 85), "both players get the gold the host set")
+	_expect(_all(func(b: Battle) -> bool: return b.gold == 850), "both players get the gold the host set")
 	_expect(_all(func(b: Battle) -> bool: return not b.coop and b.phase == Battle.Phase.PREP and b.my_side == b.me), "a 1v1 opens")
 	for b in games:
 		b._buy_dino("trex")
 		b._fit_gear("laser")
-		_expect(b.roster.size() == 1 and b.gold < 85, "1v1 armies are bought")
+		_expect(b.roster.size() == 1 and b.gold < 850, "1v1 armies are bought")
 		b._on_fight_pressed()
 	await _until(func() -> bool: return _all(func(b: Battle) -> bool: return b.phase == Battle.Phase.BATTLE), "the 1v1 starts")
 	await _until(func() -> bool: return games.any(func(b: Battle) -> bool: return not b.busy), "someone has the first turn")

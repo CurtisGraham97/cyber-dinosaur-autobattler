@@ -8,7 +8,7 @@ const LAYERS := {
 	"Armour": ["armour", "max_armour", Color(1.0, 0.65, 0.2)],
 	"Flesh": ["hp", "max_hp", Color(0.3, 1.0, 0.4)],
 }
-const TAGS := {"herd": "Herd: takes less from single bites",
+const TAGS := {
 	"small": "Can enter trees", "aquatic": "Not slowed by water",
 	"flying": "Flies over trees, water and cliffs", "unarmed": "Can't attack",
 }
@@ -56,6 +56,11 @@ func show_unit(u: Unit, whose: String, floating := false) -> void:
 	Rig.chip(chips, "Move", "%d" % f.move_total() if f.used == 0 else "%d of %d" % [maxi(f.move_total() - f.used, 0), f.move_total()])
 	_add_notes(row, f)
 	tooltip_text = "%s: %s" % [Ability.TYPES[f.type_id]["name"], Ability.info(f.type_id, f.gear.has("implant"))] if Ability.TYPES.has(f.type_id) else ""
+	if Ability.TYPES.has(f.type_id):
+		for extra: Array in Ability.extras(f.type_id):
+			tooltip_text += "\n%s: %s" % extra
+	if Catalog.group(f.type_id) != "":
+		tooltip_text += "\n%s. %s" % [Catalog.matchup(f.type_id), Catalog.matchup_how(f.type_id)]
 	# Shrink to fit.
 	reset_size.call_deferred()
 
@@ -120,6 +125,8 @@ func _add_notes(row: Container, f: Fighter) -> void:
 			.map(func(item: String) -> String: return Gear.title(item, f.gear[item], f.type_id))
 	if not fitted.is_empty():
 		Rig.wrapped(column, ", ".join(fitted), 13, Rig.CYAN)
+	if Catalog.group(f.type_id) != "":
+		Rig.wrapped(column, Catalog.matchup(f.type_id), 13)
 	for tag in f.tags:
 		if TAGS.has(tag):
 			Rig.wrapped(column, TAGS[tag], 13)

@@ -6,6 +6,8 @@ extends Node
 const SIZE := Vector2i(192, 128)
 
 var _textures := {}
+# Studios set up since the last frame was drawn, and the picture each is for.
+var _undeveloped := {}
 
 
 # A dino with nothing on.
@@ -48,7 +50,7 @@ func _photograph(id: String, gear: Dictionary, size: Vector2i) -> Texture2D:
 	var length: float = Catalog.get_type(id)["size"] * Figure.LENGTH_PER_SIZE
 	var tall := figure.height - figure.lift
 	_aim(studio, Vector3(-12, 25, 0), Vector3(0, figure.lift + tall * 0.5, 0), maxf(length * size.y / size.x, tall) * 1.12)
-	return studio.get_texture()
+	return _develop(studio)
 
 
 # A dino seen from low down that keeps moving, and roars now and then, for the title screen.
@@ -107,8 +109,28 @@ func _photograph_item(scene: PackedScene) -> Texture2D:
 	# Fit the corners of its bounds as the camera sees them.
 	var turned := Transform3D(Basis.from_euler(angle * PI / 180.0).inverse()) * bounds
 	_aim(studio, angle, bounds.get_center(), maxf(turned.size.x * SIZE.y / SIZE.x, turned.size.y) * 0.98)
-	return studio.get_texture()
+	return _develop(studio)
 
+
+# The picture of a studio, blank until the next frame is drawn. The studio is then taken
+# down: left up, a campaign's worth of them fills the graphics card.
+func _develop(studio: SubViewport) -> Texture2D:
+	var picture := ImageTexture.create_from_image(Image.create_empty(studio.size.x, studio.size.y, false, Image.FORMAT_RGBA8))
+	if _undeveloped.is_empty():
+		RenderingServer.frame_post_draw.connect(_take_down, CONNECT_ONE_SHOT)
+	_undeveloped[studio] = picture
+	return picture
+
+
+func _take_down() -> void:
+	for studio: SubViewport in _undeveloped:
+		var image := studio.get_texture().get_image()
+		# There is none when running without a screen.
+		if image != null and not image.is_empty():
+			image.convert(Image.FORMAT_RGBA8)
+			_undeveloped[studio].update(image)
+		studio.queue_free()
+	_undeveloped.clear()
 
 # A small world of its own to pose a model in, lit and photographed once.
 func _studio() -> SubViewport:

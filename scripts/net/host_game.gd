@@ -6,10 +6,10 @@ extends HostedGame
 enum Stage { SETUP, PLAY, OVER }
 
 # What each player gets to spend on an army: the usual amount, and what the host can pick from.
-const GOLD := 40
-const MIN_GOLD := 10
-const MAX_GOLD := 200
-const GOLD_STEP := 5
+const GOLD := 400
+const MIN_GOLD := 100
+const MAX_GOLD := 2000
+const GOLD_STEP := 50
 # Added to each activation, for watching the one before.
 const GRACE := 4.0
 const MAX_TIMEOUTS := 3

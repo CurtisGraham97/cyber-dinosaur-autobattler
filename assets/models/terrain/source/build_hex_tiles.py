@@ -208,140 +208,145 @@ def rim_ink(p, c):
     return p.mix(groove, c, INK)
 
 
-def mat_grass():
-    p = Paint("grass_ground")
-    c = p.tones(p.noise(1.1, 5), ("#4c6430", "#617b37", "#76903f"), (0.45, 0.56))
+def mat_grass(name="grass_ground", tones=("#4c6430", "#617b37", "#76903f"), dab="#8fa64b", bare="#7d6844", stroke="#3a4d29", crack="#2b3322",
+              soil=("#40302a", "#4f3b30", "#604737", "#71543f", "#7f6148"), stones=("#7d7468", "#978d7e"), turf="#5b7535"):
+    p = Paint(name)
+    c = p.tones(p.noise(1.1, 5), tones, (0.45, 0.56))
     dabs = p.m("MULTIPLY", p.step(p.noise(5, 4, (1, 1, 1), 7), 0.6), p.step(p.noise(1.4, 2, offset=2), 0.5))
-    c = p.mix(dabs, c, "#8fa64b")
-    c = p.mix(p.step(p.noise(1.0, 5, offset=21), 0.665), c, "#7d6844")
+    c = p.mix(dabs, c, dab)
+    c = p.mix(p.step(p.noise(1.0, 5, offset=21), 0.665), c, bare)
     strokes = p.m("MULTIPLY", p.step(p.noise(3.2, 2, (6, 1.3, 1), 5), 0.645), p.step(p.noise(1.2, 2, offset=11), 0.47))
-    c = p.mix(strokes, c, "#3a4d29")
-    c = p.mix(p.cracks(0.75, 0.011, 0.45, 2), c, "#2b3322")
-    side = strata(p, ("#40302a", "#4f3b30", "#604737", "#71543f", "#7f6148"), (-3.9, -2.8, -1.7, -0.7), ("#7d7468", "#978d7e"))
+    c = p.mix(strokes, c, stroke)
+    c = p.mix(p.cracks(0.75, 0.011, 0.45, 2), c, crack)
+    side = strata(p, soil, (-3.9, -2.8, -1.7, -0.7), stones)
     # Ragged turf hanging over the soil
     lip = p.m("SUBTRACT", -0.1, p.m("MULTIPLY", p.noise(4.0, 3, (1, 1, 0.15), 1), 0.32))
     side = p.mix(p.step(p.z, p.m("SUBTRACT", lip, 0.022), 0.003), side, INK)
-    side = p.mix(p.step(p.z, lip, 0.003), side, "#5b7535")
+    side = p.mix(p.step(p.z, lip, 0.003), side, turf)
     c = p.mix(p.step(p.nz, 0.3), side, c)
     return p.done(rim_ink(p, c))
 
 
-def mat_blade():
-    p = Paint("grass_blade")
+def mat_blade(name="grass_blade", tones=("#3f5529", "#628034", "#8ca648")):
+    p = Paint(name)
     h = p.attr("along")
-    c = p.tones(h, ("#3f5529", "#628034", "#8ca648"), (0.3, 0.68))
+    c = p.tones(h, tones, (0.3, 0.68))
     return p.done(c)
 
 
-def mat_bark():
-    p = Paint("bark")
-    c = p.tones(p.noise(2.0, 3, (1, 1, 0.4)), ("#54402f", "#6b513a", "#826547"), (0.44, 0.57))
-    c = p.mix(p.step(p.noise(3.0, 2, (3, 3, 0.5), 4), 0.63), c, "#33261f")
+def mat_bark(name="bark", tones=("#54402f", "#6b513a", "#826547"), groove="#33261f"):
+    p = Paint(name)
+    c = p.tones(p.noise(2.0, 3, (1, 1, 0.4)), tones, (0.44, 0.57))
+    c = p.mix(p.step(p.noise(3.0, 2, (3, 3, 0.5), 4), 0.63), c, groove)
     return p.done(c)
 
 
-def mat_needles():
-    p = Paint("needles")
+def mat_needles(name="needles", tones=("#2c4a34", "#3b6138", "#50783f", "#6f9349"), dab="#223a2b", under="#22382c"):
+    p = Paint(name)
     h = p.m("ADD", p.attr("along"), p.m("MULTIPLY", p.m("SUBTRACT", p.noise(3.0, 4), 0.5), 0.9))
-    c = p.tones(h, ("#2c4a34", "#3b6138", "#50783f", "#6f9349"), (0.28, 0.6, 0.9))
-    c = p.mix(p.step(p.noise(3.5, 2, (3, 3, 0.8), 6), 0.66), c, "#223a2b")
-    return p.done(p.mix(p.below(p.nz, -0.1), c, "#22382c"))
+    c = p.tones(h, tones, (0.28, 0.6, 0.9))
+    c = p.mix(p.step(p.noise(3.5, 2, (3, 3, 0.8), 6), 0.66), c, dab)
+    return p.done(p.mix(p.below(p.nz, -0.1), c, under))
 
 
-def mat_frond():
-    p = Paint("frond")
+def mat_frond(name="frond", tones=("#40622f", "#62883a", "#8fae4c")):
+    p = Paint(name)
     h = p.m("ADD", p.attr("along"), p.m("MULTIPLY", p.m("SUBTRACT", p.noise(4.0, 3), 0.5), 0.4))
-    return p.done(p.tones(h, ("#40622f", "#62883a", "#8fae4c"), (0.3, 0.7)))
+    return p.done(p.tones(h, tones, (0.3, 0.7)))
 
 
-def mat_stone(moss=0.52, wet=None, name="stone", tones=("#777369", "#8f8a7e", "#a39d8e"), crack=0.4):
+def mat_stone(moss=0.52, wet=None, name="stone", tones=("#777369", "#8f8a7e", "#a39d8e"), crack=0.4,
+              marks=("#b0aa9b", "#615d60"), mosses=("#66803a", "#7f9845"), shade=("#565158", "#67625f"), damp="#454a55"):
     p = Paint(name)
     c = p.tones(p.noise(1.1, 5), tones, (0.44, 0.56))
-    c = p.mix(p.m("MULTIPLY", p.step(p.noise(7, 5, (1, 1, 2.2), 3), 0.56), p.step(p.noise(1.5, 2, offset=8), 0.56)), c, "#b0aa9b")
-    c = p.mix(p.step(p.noise(9, 4, (1, 1, 1.5), 13), 0.69), c, "#615d60")
+    c = p.mix(p.m("MULTIPLY", p.step(p.noise(7, 5, (1, 1, 2.2), 3), 0.56), p.step(p.noise(1.5, 2, offset=8), 0.56)), c, marks[0])
+    c = p.mix(p.step(p.noise(9, 4, (1, 1, 1.5), 13), 0.69), c, marks[1])
     if moss:
         up = p.step(p.nz, 0.45, 0.05)
-        c = p.mix(p.m("MULTIPLY", up, p.step(p.noise(1.5, 6, offset=17), moss)), c, "#66803a")
-        c = p.mix(p.m("MULTIPLY", up, p.step(p.noise(1.5, 6, offset=17), moss + 0.06)), c, "#7f9845")
-    c = p.mix(p.m("MULTIPLY", p.below(p.z, -0.28, 0.03), p.below(p.nz, 0.4)), c, p.mix(p.step(p.noise(1.5, 3, (1, 1, 2)), 0.52), "#565158", "#67625f"))
+        c = p.mix(p.m("MULTIPLY", up, p.step(p.noise(1.5, 6, offset=17), moss)), c, mosses[0])
+        c = p.mix(p.m("MULTIPLY", up, p.step(p.noise(1.5, 6, offset=17), moss + 0.06)), c, mosses[1])
+    c = p.mix(p.m("MULTIPLY", p.below(p.z, -0.28, 0.03), p.below(p.nz, 0.4)), c, p.mix(p.step(p.noise(1.5, 3, (1, 1, 2)), 0.52), *shade))
     if wet is not None:
         level = p.m("ADD", wet, p.m("MULTIPLY", p.noise(3, 2), 0.16))
-        c = p.mix(p.below(p.z, level), c, "#454a55")
+        c = p.mix(p.below(p.z, level), c, damp)
     c = p.mix(p.cracks(0.6, 0.013, crack), c, INK)
     c = p.mix(p.edges(0.05, 0.982), c, INK)
     return p.done(c)
 
 
-def mat_slab():
+def mat_slab(name="slab", tones=("#67645f", "#75716a", "#827d74"), dab="#918b7f", mosses=("#5f7838", "#768f42"), chamfer="#a49e90", gap="#3a343d"):
     """Paving-like bedrock: pale chamfers, inked gaps, sparse cracks."""
-    p = Paint("slab")
-    c = p.tones(p.noise(0.8, 4), ("#67645f", "#75716a", "#827d74"), (0.44, 0.57))
-    c = p.mix(p.m("MULTIPLY", p.step(p.noise(6, 5, offset=3), 0.57), p.step(p.noise(1.1, 2, offset=8), 0.55)), c, "#918b7f")
+    p = Paint(name)
+    c = p.tones(p.noise(0.8, 4), tones, (0.44, 0.57))
+    c = p.mix(p.m("MULTIPLY", p.step(p.noise(6, 5, offset=3), 0.57), p.step(p.noise(1.1, 2, offset=8), 0.55)), c, dab)
     m = p.noise(1.0, 6, offset=17)
-    c = p.mix(p.step(m, 0.575), c, "#5f7838")
-    c = p.mix(p.step(m, 0.62), c, "#768f42")
+    c = p.mix(p.step(m, 0.575), c, mosses[0])
+    c = p.mix(p.step(m, 0.62), c, mosses[1])
     c = p.mix(p.cracks(0.5, 0.012, 0.42), c, INK)
-    c = p.mix(p.below(p.nz, 0.93), c, "#a49e90")
-    c = p.mix(p.below(p.nz, 0.3), c, "#3a343d")
+    c = p.mix(p.below(p.nz, 0.93), c, chamfer)
+    c = p.mix(p.below(p.nz, 0.3), c, gap)
     return p.done(rim_ink(p, c))
 
 
-def mat_crevice():
-    p = Paint("crevice")
-    side = p.tones(p.noise(0.8, 4, (1, 1, 2.2)), ("#4d4850", "#5d585c", "#6c6763"), (0.43, 0.56))
-    side = p.mix(p.step(p.noise(5, 5, (1, 1, 2), 3), 0.62), side, "#7d776f")
+def mat_crevice(name="crevice", tones=("#4d4850", "#5d585c", "#6c6763"), dab="#7d776f", floor="#29232d", bands=1.0):
+    """bands stretches the colours sideways into layers."""
+    p = Paint(name)
+    side = p.tones(p.noise(0.8, 4, (1 / bands, 1 / bands, 2.2 * bands)), tones, (0.43, 0.56))
+    side = p.mix(p.step(p.noise(5, 5, (1, 1, 2), 3), 0.62), side, dab)
     side = p.mix(p.cracks(0.42, 0.03, 0.8), side, INK)
     side = p.mix(p.cracks(0.9, 0.016, 0.45, 7), side, INK)
-    return p.done(p.mix(p.step(p.nz, 0.5), side, "#29232d"))
+    return p.done(p.mix(p.step(p.nz, 0.5), side, floor))
 
 
-def mat_sand():
-    p = Paint("sand")
-    c = p.tones(p.noise(0.8, 5), ("#c19c66", "#d0ad74", "#dcbd85"), (0.44, 0.56))
+def mat_sand(name="sand", tones=("#c19c66", "#d0ad74", "#dcbd85"), crest="#ecd3a0", trough="#a98256", ink="#6e4f3b", speck="#8d6a48",
+             soil=("#7b583f", "#916947", "#a67d50", "#b9925e", "#c9a56c")):
+    p = Paint(name)
+    c = p.tones(p.noise(0.8, 5), tones, (0.44, 0.56))
     r = p.attr("ripple")
     wob = p.m("ADD", r, p.m("MULTIPLY", p.m("SUBTRACT", p.noise(5, 3), 0.5), 0.35))
     m = p.step(p.attr("ripple_mask"), 0.3, 0.1)
-    c = p.mix(p.m("MULTIPLY", m, p.step(wob, 0.72, 0.02)), c, "#ecd3a0")
-    c = p.mix(p.m("MULTIPLY", m, p.below(wob, 0.2, 0.02)), c, "#a98256")
+    c = p.mix(p.m("MULTIPLY", m, p.step(wob, 0.72, 0.02)), c, crest)
+    c = p.mix(p.m("MULTIPLY", m, p.below(wob, 0.2, 0.02)), c, trough)
     line = p.m("MULTIPLY", p.m("LESS_THAN", wob, p.m("MULTIPLY", p.noise(1.8, 2, offset=6), 0.17)), p.step(p.noise(1.1, 2, offset=14), 0.44))
-    c = p.mix(p.m("MULTIPLY", m, line), c, "#6e4f3b")
-    c = p.mix(p.step(p.noise(24, 1, offset=3), 0.735), c, "#8d6a48")
-    side = strata(p, ("#7b583f", "#916947", "#a67d50", "#b9925e", "#c9a56c"), (-4.0, -3.0, -1.9, -0.8))
+    c = p.mix(p.m("MULTIPLY", m, line), c, ink)
+    c = p.mix(p.step(p.noise(24, 1, offset=3), 0.735), c, speck)
+    side = strata(p, soil, (-4.0, -3.0, -1.9, -0.8))
     c = p.mix(p.step(p.nz, 0.3), side, c)
     return p.done(rim_ink(p, c))
 
 
-def mat_pebble():
-    p = Paint("pebble")
-    c = p.tones(p.noise(3, 4), ("#86705a", "#9d876d", "#b39d80"), (0.45, 0.57))
+def mat_pebble(name="pebble", tones=("#86705a", "#9d876d", "#b39d80")):
+    p = Paint(name)
+    c = p.tones(p.noise(3, 4), tones, (0.45, 0.57))
     c = p.mix(p.cracks(2.0, 0.01, 0.4), c, INK)
     return p.done(p.mix(p.edges(0.025), c, INK))
 
 
-def mat_water(rocks):
-    p = Paint("water")
+def mat_water(rocks, name="water", tones=("#23657f", "#2f7f97", "#3f98a9"), web_ink="#79c3c4", foam="#dff3ea", deep=("#173f58", "#1d5570", "#2a738c"),
+              soil=("#4a3a33", "#5f4a3c", "#8a6b4c", "#b08c60"), stones=("#6f6a66", "#87817a")):
+    p = Paint(name)
     d = p.hexd()
     inner = p.below(d, 0.86, 0.1)          # calm, uniform edge so water tiles join up
     n = p.m("ADD", p.m("MULTIPLY", p.m("SUBTRACT", p.noise(0.75, 3, (1, 1.8, 1)), 0.5), inner), 0.5)
-    c = p.tones(n, ("#23657f", "#2f7f97", "#3f98a9"), (0.43, 0.575))
+    c = p.tones(n, tones, (0.43, 0.575))
     # Bright caustic web, broken up so it does not look like a net
     web = p.cells(0.85, 0.7, 1.3, (1, 1.7, 1), 3, True)
     w = p.m("MULTIPLY", p.m("MULTIPLY", p.noise(1.5, 2, offset=3), 0.075), inner)
-    c = p.mix(p.m("MULTIPLY", p.m("LESS_THAN", web, w), p.step(p.noise(0.8, 2, offset=5), 0.46)), c, "#79c3c4")
+    c = p.mix(p.m("MULTIPLY", p.m("LESS_THAN", web, w), p.step(p.noise(0.8, 2, offset=5), 0.46)), c, web_ink)
     glint = p.m("MULTIPLY", p.step(p.noise(2.4, 2, (1, 5, 1), 9), 0.665), p.step(inner, 0.6))
-    c = p.mix(glint, c, "#dff3ea")
+    c = p.mix(glint, c, foam)
     for x, y, r in rocks:
         dist = p.v("DISTANCE", p.v("MULTIPLY", p.pos, (1, 1, 0)), (x, y, 0))
         dist = p.m("ADD", p.m("SUBTRACT", dist, r), p.m("MULTIPLY", p.m("SUBTRACT", p.noise(2.6, 3), 0.5), 0.3))
-        c = p.mix(p.below(dist, 0.25), c, "#23657f")
+        c = p.mix(p.below(dist, 0.25), c, tones[0])
         ring = p.m("MULTIPLY", p.m("LESS_THAN", p.m("ABSOLUTE", p.m("SUBTRACT", dist, 0.3)), 0.022), p.step(p.noise(1.6, 1, offset=8), 0.45))
-        c = p.mix(ring, c, "#dff3ea")
-        c = p.mix(p.below(dist, 0.08), c, "#dff3ea")
+        c = p.mix(ring, c, foam)
+        c = p.mix(p.below(dist, 0.08), c, foam)
     depth = p.m("ADD", p.z, p.m("MULTIPLY", p.m("SUBTRACT", p.noise(1.2, 2), 0.5), 0.25))
-    side = p.tones(depth, ("#173f58", "#1d5570", "#2a738c"), (-1.15, -0.65))
+    side = p.tones(depth, deep, (-1.15, -0.65))
     # The water sits on a sandy bed over dirt
     bed = p.m("ADD", p.z, p.m("MULTIPLY", p.m("SUBTRACT", p.noise(0.8, 3, offset=4), 0.5), 0.7))
-    ground = strata(p, ("#4a3a33", "#5f4a3c", "#8a6b4c", "#b08c60"), (-3.9, -2.9, -2.2), ("#6f6a66", "#87817a"))
+    ground = strata(p, soil, (-3.9, -2.9, -2.2), stones)
     side = p.mix(p.below(bed, -1.62, 0.004), side, INK)
     side = p.mix(p.below(bed, -1.66, 0.004), side, ground)
     return p.done(p.mix(p.step(p.nz, 0.3), side, c))
@@ -850,21 +855,21 @@ def reset():
     bpy.context.preferences.filepaths.save_version = 0
 
 
-def build_one(kind, part):
+def build_one(kind, part, builders=BUILDERS):
     reset()
-    ob = BUILDERS[kind](ink_material())
+    ob = builders[kind](ink_material())
     bpy.data.libraries.write(part, {ob}, path_remap="ABSOLUTE")
 
 
-def build_all():
+def build_all(kinds=tuple(BUILDERS), script=os.path.abspath(__file__), blend="hex_tiles.blend"):
     """Bake every tile in its own Blender at once, then collect them in one file."""
     tmp = tempfile.mkdtemp(prefix="hex_tiles_")
-    threads = str(max(1, (os.cpu_count() or 4) // len(BUILDERS)))
+    threads = str(max(1, (os.cpu_count() or 4) // len(kinds)))
     jobs = {}
-    for kind in BUILDERS:
+    for kind in kinds:
         part = os.path.join(tmp, kind + ".blend")
         jobs[part] = subprocess.Popen([bpy.app.binary_path, "-b", "--factory-startup", "-t", threads, "--python-exit-code", "1",
-                                       "--python", os.path.abspath(__file__), "--", kind, part])
+                                       "--python", script, "--", kind, part])
     codes = [j.wait() for j in jobs.values()]
     if any(codes):
         raise RuntimeError("tile build failed: %s" % codes)
@@ -912,11 +917,12 @@ def build_all():
     for m in list(bpy.data.materials):
         if m.users == 0:
             bpy.data.materials.remove(m)
-    bpy.ops.wm.save_as_mainfile(filepath=os.path.join(OUT, "hex_tiles.blend"), relative_remap=True)
+    bpy.ops.wm.save_as_mainfile(filepath=os.path.join(OUT, blend), relative_remap=True)
 
 
-args = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
-if args:
-    build_one(*args)
-else:
-    build_all()
+if __name__ == "__main__":
+    args = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
+    if args:
+        build_one(*args)
+    else:
+        build_all()

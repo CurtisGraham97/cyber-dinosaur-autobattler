@@ -10,6 +10,7 @@ var failures := 0
 func _initialize() -> void:
 	var args := OS.get_cmdline_user_args()
 	_test_shape()
+	_test_biomes()
 	for p_seed in (int(args[0]) if not args.is_empty() else 150):
 		_test_map(p_seed)
 	_test_cliffs()
@@ -48,6 +49,24 @@ func _test_shape() -> void:
 		var bytes := land.to_bytes()
 		bytes[Terrain.hexes().find(hex) * 2] = Terrain.NOTHING
 		_expect(not Terrain.new().load_bytes(bytes), "no map without %s" % hex)
+
+
+# Every biome has a tile the right size for each kind of ground, and changes only looks.
+func _test_biomes() -> void:
+	for biome in Biome.TYPES:
+		for type in Terrain.NAMES:
+			var scene: Node = load(Biome.tile(biome, type)).instantiate()
+			var box: AABB = scene.find_children("*", "MeshInstance3D", true, false)[0].mesh.get_aabb()
+			scene.free()
+			_expect(absf(box.position.y + Board.TILE_DEPTH) < 0.01 and box.size.x > 4.99 and box.size.x < 5.8 and box.size.z < 6.4,
+					"%s fits its hex: %s" % [Biome.tile(biome, type), box])
+			_expect(Biome.ground_name(biome, type) != "", "and has a name")
+		_expect("rees" in Biome.ground_name(biome, Terrain.TREES) and "ater" in Biome.ground_name(biome, Terrain.WATER), "%s says where the rules of trees and water apply" % biome)
+	for world in WorldAtlas.WORLDS:
+		var used := WorldAtlas.WORLDS[world]["continents"].map(func(land: Dictionary) -> String: return land.get("biome", Biome.DEFAULT)) as Array
+		_expect(used[0] == Biome.DEFAULT, "%s starts in the meadow" % world)
+		for biome in Biome.TYPES:
+			_expect(biome == Biome.DEFAULT or used.count(biome) == 1, "%s has one %s" % [world, biome])
 
 
 func _test_map(p_seed: int) -> void:

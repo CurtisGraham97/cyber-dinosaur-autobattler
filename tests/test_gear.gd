@@ -10,6 +10,7 @@ var _failures := 0
 
 func _initialize() -> void:
 	_test_models()
+	_test_stages()
 	for id in Catalog.TYPES:
 		_test_dino(id)
 	_test_missing()
@@ -46,6 +47,27 @@ func _check_model(path: String, parts: Array) -> void:
 			triangles += mesh.mesh.surface_get_array_index_len(i) / 3
 	_expect(triangles > 0 and triangles < 5000, "%s has %d triangles" % [path, triangles])
 	scene.free()
+
+
+# The more a dino carries, the more mechanical its model, and every stage moves like the first.
+func _test_stages() -> void:
+	var fits := [{}, {"laser": 1}, {"laser": 1, "shield": 1}, {"laser": 3}, {"laser": 2, "armour": 1, "implant": 1}, {"plasma": 3, "shield": 3, "armour": 3, "flesh": 3, "bomb": 3, "implant": 1}]
+	_expect(fits.map(Gear.count) == [0, 1, 2, 3, 4, 16], "attachments and upgrades are counted together")
+	_expect(fits.map(Figure.stage) == [0, 1, 2, 3, 4, 4], "each one is a stage, up to the full machine")
+	for id in GearRig.BODIES:
+		var clips := []
+		for i in Figure.STAGES.size():
+			var path: String = Figure.MODEL % [id, Figure.STAGES[i][1] % id]
+			_expect(ResourceLoader.exists(path), path + " exists")
+			_expect(Figure.model_for(id, fits[i]) == load(path), "%s at stage %d uses its own model" % [id, i])
+			var model: Node3D = load(path).instantiate()
+			var skeleton: Skeleton3D = model.find_children("*", "Skeleton3D", true, false)[0]
+			_expect(skeleton.find_bone(GearRig.BONE) != -1, path + " has a weapon mount")
+			var found := Array(model.find_children("*", "AnimationPlayer", true, false)[0].get_animation_list())
+			if i == 0:
+				clips = found
+			_expect(found == clips, path + " has the same clips as the living dino")
+			model.free()
 
 
 func _test_dino(id: String) -> void:

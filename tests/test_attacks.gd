@@ -12,6 +12,7 @@ var failures := 0
 
 func _initialize() -> void:
 	_test_stats()
+	_test_gun_damage()
 	_test_both()
 	_test_crowded()
 	_test_instead()
@@ -45,6 +46,21 @@ func _lost(f: Fighter) -> float:
 	return f.max_hp + f.max_shield + f.max_armour - f.hp - f.shield - f.armour
 
 
+# A dino fires as well as biting, so a gun must not kill on its own.
+func _test_gun_damage() -> void:
+	for id in Catalog.TYPES:
+		for weapon in Gear.ITEMS.keys().filter(Gear.is_weapon):
+			var last := 0.0
+			for tier in [1, 2, 3]:
+				var f := Fighter.new({"id": id, "hex": MIDDLE, "gear": {weapon: tier}}, 0)
+				_expect(f.damage(true) > last and is_equal_approx(f.damage(true), Gear.shot_damage(weapon, tier, id, f.attack)), "%s %s %d is an upgrade" % [id, weapon, tier])
+				last = f.damage(true)
+				for other in Catalog.TYPES:
+					var foe := Fighter.new({"id": other, "hex": MIDDLE, "gear": {}}, 1)
+					if tier == 1 and foe.max_hp > 30.0:
+						_expect(f.damage(true) < foe.toughness(f.vs(true)), "a %s's first %s doesn't kill a %s outright" % [id, weapon, other])
+
+
 func _test_stats() -> void:
 	for id in Catalog.TYPES:
 		var plain := Fighter.new({"id": id, "hex": MIDDLE, "gear": {}}, 0)
@@ -52,7 +68,7 @@ func _test_stats() -> void:
 		_expect((plain.shot_range > 0) == (id == "dilo"), "%s: only a dilo has a ranged attack of its own" % id)
 		var armed := Fighter.new({"id": id, "hex": MIDDLE, "gear": {"rockets": 2}}, 0)
 		_expect(armed.shot_range == 4 and is_equal_approx(armed.attack, plain.attack) and armed.accuracy == plain.accuracy, "a weapon leaves %s's melee alone" % id)
-		_expect(armed.aim(true) == Gear.ITEMS["rockets"]["accuracy"] and armed.damage(true) > armed.damage(false), "and gives it a ranged attack")
+		_expect(armed.aim(true) == Gear.ITEMS["rockets"]["accuracy"] and armed.damage(true) >= Gear.ITEMS["rockets"]["damage"][1] and armed.damage(true) > plain.damage(true) * float(plain.shot_range > 0), "and gives it a ranged attack")
 	var dilo := Fighter.new({"id": "dilo", "hex": MIDDLE, "gear": {}}, 0)
 	_expect(dilo.vs(true)["armour"] == 2.0 and dilo.vs(false)["armour"] == 1.0, "acid is spat, not bitten")
 	_expect(is_equal_approx(dilo.damage(true), Catalog.best_attack("dilo")), "ranged damage is as listed")

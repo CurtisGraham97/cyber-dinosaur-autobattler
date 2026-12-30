@@ -16,7 +16,8 @@ func _initialize() -> void:
 	_test_devour()
 	_test_song()
 	_test_sweep()
-	_test_herd()
+	_test_matchups()
+	_test_stego_tail()
 	_test_pounce()
 	_test_spit()
 	_test_passives()
@@ -63,8 +64,15 @@ func _factor(game: Match, i: int, target: int, named: String) -> int:
 func _test_texts() -> void:
 	for id in Catalog.TYPES:
 		_expect(Ability.TYPES.has(id), "%s has an ability" % id)
-		for text in [Ability.info(id), Ability.info(id, true), Ability.gain(id)]:
+		for text in [Ability.info(id), Ability.info(id, true), Ability.gain(id)] + Ability.extras(id).map(func(extra: Array) -> String: return extra[1]):
 			_expect(text != "" and not "{" in text, "%s is explained: %s" % [id, text])
+		var good := Catalog.strong_against(id)
+		var bad := Catalog.weak_against(id)
+		for edge in [good, bad]:
+			_expect(not edge["ids"].is_empty() and edge["ids"].all(func(o: String) -> bool: return Catalog.TYPES.has(o) and o != id) and not "%d" in edge["why"], "%s's matchups are explained: %s" % [id, edge])
+		_expect(not good["ids"].any(func(o: String) -> bool: return o in bad["ids"]), "%s isn't both strong and weak against anything" % id)
+		if Catalog.group(id) != "":
+			_expect(good["ids"].all(func(o: String) -> bool: return id in Catalog.weak_against(o)["ids"]), "both cards agree about %s" % id)
 	_expect(Ability.value("convoy", "guard", false) == 0, "the convoy has none")
 
 
@@ -154,25 +162,46 @@ func _test_sweep() -> void:
 	_expect(not foe.slowed and game.fighters[1].slowed, "for one go")
 
 
-func _test_herd() -> void:
-	var near := Vector2i(14, 13)
-	for id in ["raptor", "compy", "trike"]:
-		var bite := _stage([["raptor", MIDDLE]], [[id, near]])
-		bite.fighters[1].max_hp = 200.0
-		bite.fighters[1].hp = 200.0
-		bite.apply({"type": "attack", "unit": 0, "target": 1}, 0)
-		_expect(is_equal_approx(_lost(bite.fighters[1]), bite.fighters[0].attack * (1.0 if id == "trike" else 1.0 - Match.HERD_GUARD)), "a bite on a %s: %.1f" % [id, _lost(bite.fighters[1])])
-	# A pounce is one bite too. Shots, tails and bombs aren't.
-	for way in [["raptor", {}, "pounce", 16], ["raptor", {"plasma": 1}, "shot", 14], ["ankylo", {}, "attack", 14], ["stego", {}, "attack", 14], ["ankylo", {"bomb": 1}, "bomb", 14]]:
-		var game := _stage([[way[0], MIDDLE, way[1]]], [["raptor", Vector2i(way[3], 13)]])
-		var f := game.fighters[0]
-		var foe := game.fighters[1]
-		foe.max_hp = 200.0
-		foe.hp = 200.0
-		var full: float = f.bomb if way[2] == "bomb" else f.damage(true) * f.vs(true)["flesh"] if way[2] == "shot" else f.attack
-		game.apply({"type": "attack" if way[2] == "shot" else way[2], "unit": 0, "target": 1, "ranged": way[2] == "shot"}, 0)
-		_expect(is_equal_approx(_lost(foe), full * (1.0 - Match.HERD_GUARD if way[2] == "pounce" else 1.0)), "%s by a %s: %.1f of %.1f" % [way[2], way[0], _lost(foe), full])
-	# A stego's tail sweeps as an ankylo's does, without slowing.
+# Packs beat titans, titans beat plated dinos and plated dinos beat packs.
+func _test_matchups() -> void:
+	var around := Hex.neighbours(MIDDLE)
+	# Each other pack dino touching a titan makes a bite worse, but not a shot.
+	for count in [1, 2, 4]:
+		var pack := range(count).map(func(i: int) -> Array: return [["raptor", "compy"][i % 2], around[i], {"laser": 1} if i == 0 else {}])
+		var game := _stage(pack + [["trike", around[5]], ["raptor", Vector2i(3, 3)]], [["brachio", MIDDLE]])
+		var worse: float = 1.0 + Match.SWARM * (count - 1)
+		_expect(is_equal_approx(game.felt_share(game.fighters[0], game.fighters[-1], false), worse) and game.felt_share(game.fighters[0], game.fighters[-1], true) == 1.0, "%d around a titan" % count)
+		game.apply({"type": "attack", "unit": 0, "target": game.fighters.size() - 1}, 0)
+		_expect(is_equal_approx(_lost(game.fighters[-1]), game.fighters[0].attack * worse), "and it feels it")
+		_expect(_lost(game.fighters[0]) == 0.0, "without spikes")
+	# Titans crush plated dinos, bristling or not, and don't mind the spikes.
+	for id in ["trex", "spino", "brachio", "trike"]:
+		for roll in [1, 100]:
+			var game := _stage([["stego", MIDDLE, IMPLANT]], [[id, around[0]]], roll)
+			var crusher := game.fighters[1]
+			game.fighters[0].max_hp = 200.0
+			game.fighters[0].hp = 200.0
+			var calm := game.hit_chance(crusher, game.fighters[0], crusher.hex)
+			game.fighters[0].bristling = true
+			var titan: bool = id != "trike"
+			_expect((game.hit_chance(crusher, game.fighters[0], crusher.hex) == calm) == titan, "%s aims at a bristling dino" % id)
+			var events: Array[Dictionary] = []
+			game._attack(crusher, game.fighters[0], false, events)
+			_expect((events[0]["reflected"] == 0.0) == titan, "%s and the spikes" % id)
+			_expect(is_equal_approx(_lost(game.fighters[0]), 0.0 if roll == 100 else crusher.attack * (1.0 + Match.CRUSH if titan else Match.BRISTLE_DAMAGE)), "%s does %.1f" % [id, _lost(game.fighters[0])])
+	# Spiked hides hurt a pack dino that attacks up close, hit or miss.
+	for case in [["raptor", "ankylo", 1.0], ["compy", "stego", 1.0], ["trike", "ankylo", 0.0], ["raptor", "trike", 0.0]]:
+		for roll in [1, 100]:
+			var game := _stage([[case[0], MIDDLE]], [[case[1], around[0]]], roll)
+			var events := game.apply({"type": "attack", "unit": 0, "target": 1}, 0)
+			_expect(is_equal_approx(_lost(game.fighters[0]), game.fighters[0].attack * Match.SPIKED_HIDE * case[2]) and is_equal_approx(events[0]["reflected"], _lost(game.fighters[0])), "a %s bites a %s" % [case[0], case[1]])
+	_expect(Catalog.TYPES.keys().filter(func(id: String) -> bool: return Catalog.group(id) != "").size() == 7, "seven dinos have a matchup")
+	for id in Catalog.TYPES:
+		_expect((Catalog.matchup(id) == "") == (Catalog.group(id) == "") and not "%d" in Catalog.matchup_how(id), "it is explained: " + Catalog.matchup_how(id))
+
+
+# A stego's tail sweeps as an ankylo's does, without slowing.
+func _test_stego_tail() -> void:
 	var ring := Hex.neighbours(MIDDLE).map(func(hex: Vector2i) -> Array: return ["trex", hex])
 	var stage := _stage([["stego", MIDDLE]], ring)
 	stage.apply({"type": "attack", "unit": 0, "target": 1}, 0)
@@ -245,7 +274,7 @@ func _test_passives() -> void:
 func _test_implants() -> void:
 	for id in Ability.TYPES:
 		_expect(Gear.title("implant", 1, id) == Ability.TYPES[id]["upgrade"], "%s's implant has a name" % id)
-	_expect(Gear.is_valid(IMPLANT) and not Gear.is_valid({"implant": 2}) and Gear.next_cost({}, "implant") == 4 and Gear.next_cost(IMPLANT, "implant") == -1, "one tier")
+	_expect(Gear.is_valid(IMPLANT) and not Gear.is_valid({"implant": 2}) and Gear.next_cost({}, "implant") == 40 and Gear.next_cost(IMPLANT, "implant") == -1, "one tier")
 	var game := _stage([["trex", MIDDLE, IMPLANT]], [["brachio", Vector2i(14, 13)], ["brachio", FAR]])
 	game.fighters[0].hp = 10.0
 	game.fighters[1].hp = 0.0
@@ -261,7 +290,7 @@ func _test_implants() -> void:
 	# Two others beside the target.
 	game = _stage([["raptor", Vector2i(14, 13), IMPLANT], ["raptor", Vector2i(12, 13)]], [["trex", MIDDLE]])
 	_expect(_factor(game, 0, 2, "Pack tactics") == 15 and _factor(game, 1, 2, "Pack tactics") == 10, "a better pack")
-	game = _stage([["stego", MIDDLE, IMPLANT]], [["trex", Vector2i(14, 13)]])
+	game = _stage([["stego", MIDDLE, IMPLANT]], [["trike", Vector2i(14, 13)]])
 	game.apply({"type": "bristle", "unit": 0}, 0)
 	game.apply({"type": "end", "unit": 0}, 0)
 	var events := game.apply({"type": "attack", "unit": 1, "target": 0}, 1)
