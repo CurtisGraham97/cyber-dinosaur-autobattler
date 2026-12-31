@@ -50,7 +50,7 @@ func show_unit(u: Unit, whose: String, wide: float, naming := "") -> void:
 		child.queue_free()
 	custom_minimum_size = Vector2(wide, TALL)
 	size = custom_minimum_size
-	Rig.screen(self, portraits.dino_texture({"id": f.type_id, "gear": f.gear}), TALL).custom_minimum_size.x = 92
+	Rig.screen(self, portraits.dino_texture({"id": f.type_id, "gear": f.gear, "look": f.look}), TALL).custom_minimum_size.x = 92
 	_add_health(u, whose, naming)
 	var chips := GridContainer.new()
 	chips.columns = 2

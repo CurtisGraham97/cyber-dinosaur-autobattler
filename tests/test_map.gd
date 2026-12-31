@@ -15,11 +15,13 @@ func _initialize() -> void:
 		_test_biomes()
 		for p_seed in (int(args[0]) if not args.is_empty() else 150):
 			_test_map(p_seed)
+			_test_map(p_seed, "volcano")
 			_test_duel(p_seed)
 	for players in range(3, 7) if only == 0 else range(only, only + 1) if only > 2 else []:
 		for p_seed in (int(args[0]) if not args.is_empty() else 40):
 			_test_ring(p_seed, players)
 	_test_cliffs()
+	_test_lava()
 	_test_shots()
 	_run.call_deferred()
 
@@ -57,7 +59,7 @@ func _test_shape() -> void:
 		_expect(not Terrain.new().load_bytes(bytes), "no map without %s" % hex)
 
 
-# Every biome has a tile the right size for each kind of ground, and changes only looks.
+# Every biome has a tile the right size for each kind of ground, and is named so that the rules are clear.
 func _test_biomes() -> void:
 	for biome in Biome.TYPES:
 		for type in Terrain.NAMES:
@@ -74,10 +76,13 @@ func _test_biomes() -> void:
 		_expect(Biome.TYPES.keys().all(func(biome: String) -> bool: return biome in used), "and all of them")
 
 
-func _test_map(p_seed: int) -> void:
+func _test_map(p_seed: int, biome := Biome.DEFAULT) -> void:
 	var land := Terrain.new()
+	land.biome = biome
 	land.generate(p_seed)
-	var name := " on map %d" % p_seed
+	var name := " on %s map %d" % [biome, p_seed]
+	var wet := [Terrain.WATER, Terrain.LAVA].map(func(type: int) -> bool: return land.cells.values().has(type))
+	_expect(wet == [biome != "volcano", biome == "volcano"], "it has water or lava, not both" + name)
 	var fair := land.cells.keys().all(func(hex: Vector2i) -> bool:
 		var other := Terrain.mirror(hex)
 		return land.cells[hex] == land.cells.get(other) and land.heights[hex] == land.heights.get(other))
@@ -105,6 +110,8 @@ func _test_map(p_seed: int) -> void:
 			return land.lanes.get(hex, lane) == lane and not (not land.lanes.has(hex) and _is_middle(hex)))
 		_expect(crossed.has(Vector2i(Terrain.COLS - 2, Terrain.MIDDLE.y)), "lane %d is open%s" % [lane, name])
 	var ground := _reach(land, Vector2i(1, Terrain.MIDDLE.y), func(_hex: Vector2i) -> bool: return true)
+	_expect(land.cells.keys().all(func(hex: Vector2i) -> bool: return ground.has(hex) or land.cells[hex] in [Terrain.TREES, Terrain.LAVA] or land.is_cliff(hex)), "nothing else is closed off" + name)
+	_expect(land.cut_off.keys().all(func(hex: Vector2i) -> bool: return land.cells[hex] == Terrain.ROCK), "small dinos get to every forest" + name)
 	for objective in Mission.PLACES:
 		var game := Mission.new(land, 1, objective)
 		for site in game.sites:
@@ -117,6 +124,43 @@ func _test_map(p_seed: int) -> void:
 		_expect(copy.load_state(game.to_state()) and copy.to_state() == game.to_state(), "%s can be sent%s" % [objective, name])
 		if objective == "uplink":
 			_expect(game.sites.map(func(site: Vector2i) -> int: return land.lanes.get(site, -1)) == [0, 1, 2], "an uplink in each lane" + name)
+
+
+# Only flyers can cross lava, or stop over it.
+func _test_lava() -> void:
+	var land := Terrain.new()
+	for hex in Terrain.hexes():
+		land.cells[hex] = Terrain.LAVA if hex.x == 13 and hex.y > 0 else Terrain.GRASS
+		land.heights[hex] = int(land.cells[hex] == Terrain.GRASS)
+	land._find_cut_off()
+	var pool := Vector2i(13, 13)
+	_expect(land.describe(pool).begins_with("Lava (only flyers"), "it says so: %s" % land.describe(pool))
+	_expect(not land.is_open(pool) and land.can_see(Vector2i(12, 13), Vector2i(14, 13)), "it can be shot across")
+	for id in Catalog.TYPES:
+		var flies: bool = "flying" in Catalog.tags(id)
+		_expect(land.can_stand(pool, Catalog.tags(id)) == flies, "%s %s stop over lava" % [id, "can" if flies else "can't"])
+		var game := Match.new(land, 1)
+		game.add(Fighter.new({"id": id, "hex": Vector2i(12, 13), "gear": {}}, 0))
+		game.add(Fighter.new({"id": "trex", "hex": Vector2i(25, 13), "gear": {}}, 1))
+		game.start(0)
+		var reached := game.reachable(game.fighters[0])
+		_expect(reached.has(pool) == flies and reached.has(Vector2i(14, 13)) == flies, "%s %s cross it" % [id, "can" if flies else "can't"])
+		_expect((game.check({"type": "move", "unit": 0, "hex": pool}, 0) == "") == flies, "and the rules agree")
+		_expect((Match.check_army([{"id": id, "hex": Vector2i(2, 13), "gear": {}}], 0, land, 900) == ""), "it can deploy beside it")
+	land.cells[Vector2i(2, 13)] = Terrain.LAVA
+	_expect(Match.check_army([{"id": "spino", "hex": Vector2i(2, 13), "gear": {}}], 0, land, 900) != "", "but not in it")
+	# An egg that falls in would be out of reach.
+	for hex: Vector2i in Hex.neighbours(pool):
+		land.cells[hex] = Terrain.LAVA
+	var mission := Mission.new(land, 1, "rescue")
+	mission.add(Fighter.new({"id": "ptera", "hex": pool, "gear": {}}, 0))
+	mission.add(Fighter.new({"id": "trex", "hex": Vector2i(25, 13), "gear": {}}, 1))
+	mission.carrier = mission.fighters[0]
+	mission.fighters[0].hp = 0.0
+	var events: Array[Dictionary] = []
+	mission._update(events)
+	_expect(mission.carrier == null and land.can_stand(mission.egg, []) and Hex.distance(mission.egg, pool) == 2 and mission.obstacles.has(mission.egg) and events[0]["hex"] == mission.egg,
+			"an egg dropped over lava lands beside it: %s" % mission.egg)
 
 
 # A skirmish for two is on a smaller map that is just as fair and open.

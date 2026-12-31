@@ -3,7 +3,7 @@ extends RefCounted
 # The messages players send each other: dictionaries with a "type" and exactly the fields
 # listed here. Everything received is checked before use, as it may come from a modified game.
 
-const VERSION := 19
+const VERSION := 21
 const MAX_FROM_GUEST := 4096
 const MAX_FROM_HOST := 32768
 const MAX_NAME := 16
@@ -26,8 +26,9 @@ const TO_HOST := {
 }
 const TO_GUEST := {
 	# Who is in the lobby, what the battle will be like and why they are there, if that is news.
-	"lobby": {"names": TYPE_ARRAY, "teams": TYPE_ARRAY, "ffa": TYPE_BOOL, "you": TYPE_INT, "budget": TYPE_INT, "seconds": TYPE_INT, "note": TYPE_STRING},
-	"setup": {"names": TYPE_ARRAY, "teams": TYPE_ARRAY, "you": TYPE_INT, "terrain": TYPE_PACKED_BYTE_ARRAY, "budget": TYPE_INT, "seconds": TYPE_INT},
+	"lobby": {"names": TYPE_ARRAY, "teams": TYPE_ARRAY, "ffa": TYPE_BOOL, "mode": TYPE_STRING, "you": TYPE_INT, "budget": TYPE_INT, "seconds": TYPE_INT, "note": TYPE_STRING},
+	"setup": {"names": TYPE_ARRAY, "teams": TYPE_ARRAY, "you": TYPE_INT, "terrain": TYPE_PACKED_BYTE_ARRAY,
+			"biome": TYPE_STRING, "mode": TYPE_STRING, "sites": TYPE_ARRAY, "budget": TYPE_INT, "seconds": TYPE_INT},
 	"start": {"armies": TYPE_ARRAY, "state": TYPE_DICTIONARY, "seq": TYPE_INT, "left": TYPE_FLOAT},
 	"update": {"events": TYPE_ARRAY, "state": TYPE_DICTIONARY, "seq": TYPE_INT, "left": TYPE_FLOAT},
 	"over": {"winner": TYPE_INT, "reason": TYPE_STRING},
@@ -131,7 +132,7 @@ static func plain(text: String, most: int) -> String:
 # Identifies the messages and the game's numbers, so different versions refuse to play.
 static func rules_hash() -> PackedByteArray:
 	var worlds := WorldAtlas.WORLDS.keys().map(func(id: String) -> Array: return WorldAtlas.shapes(id).stops)
-	var rules := [VERSION, Tech.TYPES, Tech.NUMBERS, Tech.CONDITIONS, Mystery.EVENTS, Objective.TYPES, Campaign.STARTERS, WorldAtlas.WORLDS, worlds, Catalog.TYPES, Gear.ITEMS, Ability.TYPES, Ability.REST, Ability.SLOW, Gear.KAMIKAZE, Gear.GUN_SHARE, Gear.OWN_SHOT_SHARE, Match.BLAST_RADIUS, Match.MAX_TURNS, Match.MAX_ARMY, Match.CHARGE_MOVE, Match.MIN_CHANCE,
+	var rules := [VERSION, Skirmish.MODES, Skirmish.CARRY_MOVE, Skirmish.HOME_RADIUS, Skirmish.UPLINK_POINTS, Skirmish.FUSE, Biome.TYPES.keys(), Tech.TYPES, Tech.NUMBERS, Tech.CONDITIONS, Mystery.EVENTS, Objective.TYPES, Campaign.STARTERS, WorldAtlas.WORLDS, worlds, Catalog.TYPES, Gear.ITEMS, Ability.TYPES, Ability.REST, Ability.SLOW, Gear.KAMIKAZE, Gear.GUN_SHARE, Gear.OWN_SHOT_SHARE, Match.BLAST_RADIUS, Match.MAX_TURNS, Match.MAX_ARMY, Match.CHARGE_MOVE, Match.MIN_CHANCE,
 			Match.MAX_CHANCE, Match.DISTANCE_PENALTY, Match.HEIGHT_BONUS, Match.HIGH_GROUND, Fighter.MAX_NAME, Match.TREE_COVER, Match.CROWDED, Match.BRISTLE_COVER, Match.BRISTLE_REFLECT, Match.SWARM, Match.CRUSH, Match.SPIKED_HIDE, Match.BRISTLE_DAMAGE, Terrain.HEIGHT_PER_RANGE, Terrain.COLS, Terrain.ROWS, Terrain.DUEL, Terrain.MAX_CLIMB, Terrain.RINGS, Terrain.ZONE, Match.ARMY_LIMITS]
 	return var_to_str(rules).sha256_buffer()
 

@@ -14,6 +14,7 @@ func _initialize() -> void:
 	for id in Catalog.TYPES:
 		_test_dino(id)
 	_test_plating()
+	_test_boss_parts()
 	_test_missing()
 	_test_portraits()
 	print("ALL PASSED" if _failures == 0 else "%d FAILED" % _failures)
@@ -144,6 +145,29 @@ func _test_plating() -> void:
 						node = node.get_parent()
 					_expect(place.is_equal_approx(Transform3D.IDENTITY), what + " has plates where they were made to go")
 				model.free()
+
+
+# Each boss with a part of its own wears it in the fight and in its pictures, and nobody else does.
+func _test_boss_parts() -> void:
+	var bosses := {}
+	for world in WorldAtlas.WORLDS.values():
+		for land in world["continents"]:
+			bosses[land["boss"][1]] = land["boss"][0]
+	for boss in GearRig.BOSS_PARTS:
+		_expect(bosses.has(boss), "%s is a boss" % boss)
+		_expect(ResourceLoader.exists(GearRig.BOSS_PARTS[boss][0]) and ResourceLoader.exists(GearRig.BOSS_PARTS[boss][2]), "%s has a part to wear, and bones" % boss)
+	for case in [["Ironhorn", {"boss": true, "name": "Ironhorn"}, true], ["its picture", {"look": "Ironhorn"}, true],
+			["another boss", {"boss": true, "name": "Rimehorn"}, false], ["a player's dino of that name", {"name": "Ironhorn"}, false], ["a plain trike", {}, false]]:
+		var figure := Figure.new()
+		root.add_child(figure)
+		figure.setup(Fighter.new({"id": "trike", "hex": Vector2i.ZERO, "gear": {"flesh": 1}}.merged(case[1]), 1))
+		var part: BoneAttachment3D = figure.find_child("BossPart", true, false)
+		_expect((part != null) == case[2], "%s has iron horns only if it should" % case[0])
+		if part != null:
+			_expect(part.bone_name == "head", "%s has horns that follow its head" % case[0])
+			figure.leave_bones(0.0)
+			_expect(figure._bones.scene_file_path == GearRig.BOSS_PARTS["Ironhorn"][2], "%s leaves bones with iron horns" % case[0])
+		figure.free()
 
 
 # Things without a mount or a model are left alone.

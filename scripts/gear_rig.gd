@@ -11,6 +11,9 @@ const BONE := "mount_weapon"
 # model is in the dino's own metres, where it sits at rest.
 const PLATED := {"trike": "head"}
 const PLATING := "res://assets/models/%s/%s_implant.glb"
+# Bosses with a part of their own: its model, made like the plating, the bone it moves with, and
+# the boss's bones.
+const BOSS_PARTS := {"Ironhorn": ["res://assets/models/trike/ironhorn.glb", "head", "res://assets/models/trike/ironhorn_bones.glb"]}
 # How square the armour's arch is, as in build_gear.py.
 const SQUARE := 2.4
 
@@ -76,7 +79,7 @@ static func attach(model: Node3D, id: String, gear: Dictionary) -> float:
 	follower.add_child(holder)
 
 	if gear.has("implant") and PLATED.has(id):
-		_fit_plating(model, skeleton, id)
+		_hang(model, skeleton, PLATED[id], PLATING % [id, id], "Plating")
 
 	var body: Dictionary = SEAT.merged(BODIES[id], true)
 	var top := 0.0
@@ -104,22 +107,29 @@ static func attach(model: Node3D, id: String, gear: Dictionary) -> float:
 	return top
 
 
-# Plates over a part of the body, such as the trike's frill, that move with its bone.
-static func _fit_plating(model: Node3D, skeleton: Skeleton3D, id: String) -> void:
-	var bone := skeleton.find_bone(PLATED[id])
-	if bone == -1 or not ResourceLoader.exists(PLATING % [id, id]):
+# Give a boss the part that goes with its name, if it has one.
+static func attach_boss_part(model: Node3D, boss: String) -> void:
+	var skeletons := model.find_children("*", "Skeleton3D", true, false)
+	if BOSS_PARTS.has(boss) and not skeletons.is_empty():
+		_hang(model, skeletons[0], BOSS_PARTS[boss][1], BOSS_PARTS[boss][0], "BossPart")
+
+
+# Something over a part of the body, such as plates on the trike's frill, that moves with its bone.
+static func _hang(model: Node3D, skeleton: Skeleton3D, bone_name: String, path: String, title: String) -> void:
+	var bone := skeleton.find_bone(bone_name)
+	if bone == -1 or not ResourceLoader.exists(path):
 		return
 	var follower := BoneAttachment3D.new()
-	follower.name = "Plating"
+	follower.name = title
 	skeleton.add_child(follower)
-	follower.bone_name = PLATED[id]
+	follower.bone_name = bone_name
 	var rest := skeleton.get_bone_global_rest(bone)
 	follower.transform = rest
 	var node: Node3D = skeleton
 	while node != model:
 		rest = node.transform * rest
 		node = node.get_parent()
-	var scene: Node3D = load(PLATING % [id, id]).instantiate()
+	var scene: Node3D = load(path).instantiate()
 	# Back to where the model itself starts.
 	scene.transform = rest.affine_inverse()
 	follower.add_child(scene)

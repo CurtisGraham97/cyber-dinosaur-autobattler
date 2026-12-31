@@ -9,6 +9,8 @@ const MAX_NAME := 14
 var index := 0
 var type_id := ""
 var display_name := ""
+# The boss it looks like, for those with a part of their own (see GearRig.BOSS_PARTS), or "".
+var look := ""
 var tags := []
 var side := 0
 var hex := Vector2i.ZERO
@@ -106,6 +108,7 @@ func _init(entry: Dictionary, p_side: int) -> void:
 	side = p_side
 	boss = entry.get("boss", false)
 	display_name = entry["name"] if boss and entry.has("name") else name_of(entry)
+	look = entry.get("look", display_name if boss else "")
 	guard = entry.get("guard", false)
 	owner = entry.get("owner", 0)
 	tags = d["tags"]

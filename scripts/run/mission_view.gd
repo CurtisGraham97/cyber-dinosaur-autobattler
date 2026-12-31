@@ -36,32 +36,21 @@ func setup(mission: Mission, board: Board) -> void:
 		_glows.append(glow)
 		match mission.objective:
 			"demolition":
-				var working := _model(prop, REACTOR)
-				var players := working.find_children("*", "AnimationPlayer", true, false)
-				if not players.is_empty():
-					players[0].get_animation("idle").loop_mode = Animation.LOOP_LINEAR
-					players[0].play("idle")
-				_model(prop, REACTOR_WRECK).hide()
+				_add_reactor(prop)
 			"defend":
 				_part(prop, _cylinder(1.9, 2.1, 0.4), 0.2, _solid(DARK))
 				_part(prop, _cylinder(0.15, 0.2, 7.0), 3.5, glow)
 				glow.albedo_color = Board.PLAYER_COLOR
 				add_child(board.rings(mission._around(hex), Color(Board.PLAYER_COLOR, 0.8), 0.78, 0.95, 0.12))
 			"uplink":
-				_part(prop, _cylinder(2.1, 2.2, 0.3), 0.15, _solid(DARK))
-				_part(prop, _cylinder(2.0, 2.0, 7.0), 3.5, glow)
+				_add_uplink(prop, glow)
 		_labels.append(_label(prop, 8.0))
 	var goal := []
 	if mission.objective == "escort":
 		goal = mission.terrain.cells.keys().filter(func(hex: Vector2i) -> bool: return hex.x >= Mission.EXIT_COL)
 	elif mission.objective == "rescue":
 		goal = mission.terrain.cells.keys().filter(func(hex: Vector2i) -> bool: return hex.x <= Mission.HOME_COL)
-		_egg = Node3D.new()
-		var shell := SphereMesh.new()
-		shell.radius = 1.1
-		shell.height = 3.0
-		_part(_egg, shell, 1.5, _solid(Color(0.95, 0.9, 0.75)))
-		_part(_egg, _cylinder(1.16, 1.16, 0.3), 1.4, _glow(GOAL_COLOR))
+		_egg = _make_egg(_glow(GOAL_COLOR))
 		add_child(_egg)
 	if not goal.is_empty():
 		add_child(board.rings(goal, Color(GOAL_COLOR, 0.6), 0.8, 0.92, 0.12))
@@ -89,17 +78,45 @@ func refresh(units: Array[Unit]) -> void:
 			"rescue":
 				_labels[i].text = "Egg" if _mission.carrier == null and _mission.egg == _mission.sites[i] else ""
 	if _egg != null:
-		var carrier := _mission.carrier
-		if carrier != null and carrier.index < units.size():
-			# Ride along on the carrier's back.
-			var figure := units[carrier.index].figure
-			if _egg.get_parent() != figure:
-				_egg.reparent(figure, false)
-			_egg.position = Vector3(0, figure.height, 0)
-		else:
-			if _egg.get_parent() != self:
-				_egg.reparent(self, false)
-			_egg.position = _board.hex_top(_mission.egg)
+		_place_egg(_egg, -1 if _mission.carrier == null else _mission.carrier.index, _mission.egg, units)
+
+
+# Put an egg on its carrier's back, or if that is -1, on the ground.
+func _place_egg(egg: Node3D, carrier: int, hex: Vector2i, units: Array[Unit]) -> void:
+	var on_back := carrier != -1 and carrier < units.size()
+	var holder: Node3D = units[carrier].figure if on_back else self
+	if egg.get_parent() != holder:
+		egg.reparent(holder, false)
+	egg.position = Vector3(0, units[carrier].figure.height, 0) if on_back else _board.hex_top(hex)
+
+
+func _make_egg(band: Material) -> Node3D:
+	var egg := Node3D.new()
+	var shell := SphereMesh.new()
+	shell.radius = 1.1
+	shell.height = 3.0
+	_part(egg, shell, 1.5, _solid(Color(0.95, 0.9, 0.75)))
+	_part(egg, _cylinder(1.16, 1.16, 0.3), 1.4, band)
+	return egg
+
+
+# Whole and blown up, one of them hidden.
+func _add_reactor(prop: Node3D) -> void:
+	var working := _model(prop, REACTOR)
+	var players := working.find_children("*", "AnimationPlayer", true, false)
+	if not players.is_empty():
+		players[0].get_animation("idle").loop_mode = Animation.LOOP_LINEAR
+		players[0].play("idle")
+	_model(prop, REACTOR_WRECK).hide()
+
+
+func _add_uplink(prop: Node3D, glow: Material) -> void:
+	_part(prop, _cylinder(2.1, 2.2, 0.3), 0.15, _solid(DARK))
+	_part(prop, _cylinder(2.0, 2.0, 7.0), 3.5, glow)
+
+
+func _is_reactor(hex: Vector2i) -> bool:
+	return _mission.objective == "demolition" and hex in _mission.sites
 
 
 # Mark where the next group of enemies lands, and when.
@@ -136,7 +153,7 @@ func announce(text: String, hex: Vector2i) -> void:
 	rise.tween_property(news, "position:y", news.position.y + 4.0, 1.6)
 	rise.parallel().tween_property(news, "modulate:a", 0.0, 0.6).set_delay(1.0)
 	rise.tween_callback(news.queue_free)
-	if _mission.objective == "demolition" and hex in _mission.sites:
+	if _is_reactor(hex):
 		_board.effects.blast("kamikaze", _board.hex_top(hex), 6.0)
 
 

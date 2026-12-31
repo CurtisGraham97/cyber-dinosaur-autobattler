@@ -1,0 +1,205 @@
+--- a/scripts/gear_rig.gd
++++ b/scripts/gear_rig.gd
+@@ -11,6 +11,9 @@
+ # model is in the dino's own metres, where it sits at rest.
+ const PLATED := {"trike": "head"}
+ const PLATING := "res://assets/models/%s/%s_implant.glb"
++# Bosses with a part of their own: its model, made like the plating, the bone it moves with, and
++# the boss's bones.
++const BOSS_PARTS := {"Ironhorn": ["res://assets/models/trike/ironhorn.glb", "head", "res://assets/models/trike/ironhorn_bones.glb"]}
+ # How square the armour's arch is, as in build_gear.py.
+ const SQUARE := 2.4
+ 
+@@ -76,7 +79,7 @@
+ 	follower.add_child(holder)
+ 
+ 	if gear.has("implant") and PLATED.has(id):
+-		_fit_plating(model, skeleton, id)
++		_hang(model, skeleton, PLATED[id], PLATING % [id, id], "Plating")
+ 
+ 	var body: Dictionary = SEAT.merged(BODIES[id], true)
+ 	var top := 0.0
+@@ -104,22 +107,29 @@
+ 	return top
+ 
+ 
+-# Plates over a part of the body, such as the trike's frill, that move with its bone.
+-static func _fit_plating(model: Node3D, skeleton: Skeleton3D, id: String) -> void:
+-	var bone := skeleton.find_bone(PLATED[id])
+-	if bone == -1 or not ResourceLoader.exists(PLATING % [id, id]):
++# Give a boss the part that goes with its name, if it has one.
++static func attach_boss_part(model: Node3D, boss: String) -> void:
++	var skeletons := model.find_children("*", "Skeleton3D", true, false)
++	if BOSS_PARTS.has(boss) and not skeletons.is_empty():
++		_hang(model, skeletons[0], BOSS_PARTS[boss][1], BOSS_PARTS[boss][0], "BossPart")
++
++
++# Something over a part of the body, such as plates on the trike's frill, that moves with its bone.
++static func _hang(model: Node3D, skeleton: Skeleton3D, bone_name: String, path: String, title: String) -> void:
++	var bone := skeleton.find_bone(bone_name)
++	if bone == -1 or not ResourceLoader.exists(path):
+ 		return
+ 	var follower := BoneAttachment3D.new()
+-	follower.name = "Plating"
++	follower.name = title
+ 	skeleton.add_child(follower)
+-	follower.bone_name = PLATED[id]
++	follower.bone_name = bone_name
+ 	var rest := skeleton.get_bone_global_rest(bone)
+ 	follower.transform = rest
+ 	var node: Node3D = skeleton
+ 	while node != model:
+ 		rest = node.transform * rest
+ 		node = node.get_parent()
+-	var scene: Node3D = load(PLATING % [id, id]).instantiate()
++	var scene: Node3D = load(path).instantiate()
+ 	# Back to where the model itself starts.
+ 	scene.transform = rest.affine_inverse()
+ 	follower.add_child(scene)
+--- a/scripts/figure.gd
++++ b/scripts/figure.gd
+@@ -215,7 +215,7 @@
+ 	var model: Node3D = scene.instantiate()
+ 	_pivot.add_child(model)
+ 	_model = model
+-	_bones_path = BONES % [f.type_id, f.type_id]
++	_bones_path = GearRig.BOSS_PARTS[f.look][2] if GearRig.BOSS_PARTS.has(f.look) else BONES % [f.type_id, f.type_id]
+ 	GearRig._mark(model)
+ 	var bounds := AABB()
+ 	for mesh: MeshInstance3D in model.find_children("*", "MeshInstance3D", true, false):
+@@ -224,6 +224,7 @@
+ 		mesh.material_overlay = _ghost_material
+ 	# After measuring the body, so weapons don't shrink the dino.
+ 	var top := maxf(bounds.end.y, GearRig.attach(model, f.type_id, f.gear))
++	GearRig.attach_boss_part(model, f.look)
+ 	_bombs = model.find_child("bomb", true, false) as Node3D
+ 	# Fit the longest side, which is the wingspan for flyers.
+ 	var ratio := length / maxf(maxf(bounds.size.x, bounds.size.z), 0.01)
+--- a/scripts/fighter.gd
++++ b/scripts/fighter.gd
+@@ -9,6 +9,8 @@
+ var index := 0
+ var type_id := ""
+ var display_name := ""
++# The boss it looks like, for those with a part of their own (see GearRig.BOSS_PARTS), or "".
++var look := ""
+ var tags := []
+ var side := 0
+ var hex := Vector2i.ZERO
+@@ -106,6 +108,7 @@
+ 	side = p_side
+ 	boss = entry.get("boss", false)
+ 	display_name = entry["name"] if boss and entry.has("name") else name_of(entry)
++	look = entry.get("look", display_name if boss else "")
+ 	guard = entry.get("guard", false)
+ 	owner = entry.get("owner", 0)
+ 	tags = d["tags"]
+--- a/scripts/stat_card.gd
++++ b/scripts/stat_card.gd
+@@ -50,7 +50,7 @@
+ 		child.queue_free()
+ 	custom_minimum_size = Vector2(wide, TALL)
+ 	size = custom_minimum_size
+-	Rig.screen(self, portraits.dino_texture({"id": f.type_id, "gear": f.gear}), TALL).custom_minimum_size.x = 92
++	Rig.screen(self, portraits.dino_texture({"id": f.type_id, "gear": f.gear, "look": f.look}), TALL).custom_minimum_size.x = 92
+ 	_add_health(u, whose, naming)
+ 	var chips := GridContainer.new()
+ 	chips.columns = 2
+--- a/scripts/run/portraits.gd
++++ b/scripts/run/portraits.gd
+@@ -15,10 +15,12 @@
+ 	return dino_texture({"id": id})
+ 
+ 
+-# A dino wearing its gear: {id, gear}, such as a roster entry. size is in pixels.
++# A dino wearing its gear: {id, gear}, such as a roster entry, and "look" for a boss's name.
++# size is in pixels.
+ func dino_texture(dino: Dictionary, size := SIZE) -> Texture2D:
+ 	var gear: Dictionary = dino.get("gear", {})
+-	var key: String = dino["id"]
++	var look: String = dino.get("look", "")
++	var key: String = dino["id"] + ("" if look == "" else " as " + look)
+ 	var items := gear.keys()
+ 	items.sort()
+ 	for item in items:
+@@ -26,7 +28,7 @@
+ 	if size != SIZE:
+ 		key += " %d" % size.x
+ 	if not _textures.has(key):
+-		_textures[key] = _photograph(dino["id"], gear, size)
++		_textures[key] = _photograph(dino["id"], gear, size, look)
+ 	return _textures[key]
+ 
+ 
+@@ -38,11 +40,11 @@
+ 	return _textures[path]
+ 
+ 
+-func _photograph(id: String, gear: Dictionary, size: Vector2i) -> Texture2D:
++func _photograph(id: String, gear: Dictionary, size: Vector2i, look: String) -> Texture2D:
+ 	var studio := _studio()
+ 	studio.size = size
+ 	var figure := Figure.new()
+-	figure.setup(Fighter.new({"id": id, "hex": Vector2i.ZERO, "gear": gear}, 0))
++	figure.setup(Fighter.new({"id": id, "hex": Vector2i.ZERO, "gear": gear, "look": look}, 0))
+ 	figure.clear_marks()
+ 	studio.add_child(figure)
+ 	_remove_ghost(figure)
+@@ -56,7 +58,7 @@
+ # A dino seen from low down that keeps moving, and roars now and then, for the title screen.
+ # Freed by whoever adds it. Its metadata has how far down the picture its "feet" and "top" are, and
+ # how "long" it is, all as parts of the picture's height.
+-static func live(id: String, gear: Dictionary, size: Vector2i) -> SubViewport:
++static func live(id: String, gear: Dictionary, size: Vector2i, look := "") -> SubViewport:
+ 	var stage := SubViewport.new()
+ 	stage.size = size
+ 	stage.own_world_3d = true
+@@ -68,7 +70,7 @@
+ 	sun.shadow_enabled = true
+ 	stage.add_child(sun)
+ 	var figure := Figure.new()
+-	figure.setup(Fighter.new({"id": id, "hex": Vector2i.ZERO, "gear": gear}, 0))
++	figure.setup(Fighter.new({"id": id, "hex": Vector2i.ZERO, "gear": gear, "look": look}, 0))
+ 	figure.clear_marks()
+ 	figure.rotation_degrees.y = -48
+ 	stage.add_child(figure)
+--- a/tests/test_gear.gd
++++ b/tests/test_gear.gd
+@@ -14,6 +14,7 @@
+ 	for id in Catalog.TYPES:
+ 		_test_dino(id)
+ 	_test_plating()
++	_test_boss_parts()
+ 	_test_missing()
+ 	_test_portraits()
+ 	print("ALL PASSED" if _failures == 0 else "%d FAILED" % _failures)
+@@ -146,6 +147,29 @@
+ 				model.free()
+ 
+ 
++# Each boss with a part of its own wears it in the fight and in its pictures, and nobody else does.
++func _test_boss_parts() -> void:
++	var bosses := {}
++	for world in WorldAtlas.WORLDS.values():
++		for land in world["continents"]:
++			bosses[land["boss"][1]] = land["boss"][0]
++	for boss in GearRig.BOSS_PARTS:
++		_expect(bosses.has(boss), "%s is a boss" % boss)
++		_expect(ResourceLoader.exists(GearRig.BOSS_PARTS[boss][0]) and ResourceLoader.exists(GearRig.BOSS_PARTS[boss][2]), "%s has a part to wear, and bones" % boss)
++	for case in [["Ironhorn", {"boss": true, "name": "Ironhorn"}, true], ["its picture", {"look": "Ironhorn"}, true],
++			["another boss", {"boss": true, "name": "Rimehorn"}, false], ["a player's dino of that name", {"name": "Ironhorn"}, false], ["a plain trike", {}, false]]:
++		var figure := Figure.new()
++		root.add_child(figure)
++		figure.setup(Fighter.new({"id": "trike", "hex": Vector2i.ZERO, "gear": {"flesh": 1}}.merged(case[1]), 1))
++		var part: BoneAttachment3D = figure.find_child("BossPart", true, false)
++		_expect((part != null) == case[2], "%s has iron horns only if it should" % case[0])
++		if part != null:
++			_expect(part.bone_name == "head", "%s has horns that follow its head" % case[0])
++			figure.leave_bones(0.0)
++			_expect(figure._bones.scene_file_path == GearRig.BOSS_PARTS["Ironhorn"][2], "%s leaves bones with iron horns" % case[0])
++		figure.free()
++
++
+ # Things without a mount or a model are left alone.
+ func _test_missing() -> void:
+ 	var bare := Node3D.new()

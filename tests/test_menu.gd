@@ -10,6 +10,7 @@ var kept := {}
 
 
 func _initialize() -> void:
+	Story.record_path = "user://test_story.save"
 	if not OS.get_cmdline_user_args().is_empty():
 		folder = OS.get_cmdline_user_args()[0]
 	for path: String in [Campaign.SAVE, Campaign.FIGHT_SAVE, Sound.SETTINGS]:
@@ -107,6 +108,7 @@ func _test_help() -> void:
 func _test_saving() -> void:
 	battle.screen._world = "gondra"
 	battle.screen._start("battery")
+	battle.screen.story.dismiss()
 	var run := battle.screen.run
 	run.world[0][0][0]["objective"] = "uplink"
 	_escape()
@@ -278,6 +280,7 @@ func _test_camera() -> void:
 
 func _test_tab() -> void:
 	battle.screen._start("battery")
+	battle.screen.story.dismiss()
 	var run := battle.screen.run
 	run.saves = false
 	# With nobody to rescue or escort, who would be one more.

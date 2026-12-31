@@ -212,6 +212,15 @@ static func plate(parent: Node, rect: Rect2, padding := 16.0, picked := false) -
 	return column
 
 
+# A plate that is only as tall as what is on it.
+static func fitted_plate(parent: Node, at: Vector2, wide: float, padding := 16.0) -> VBoxContainer:
+	var column := plate(parent, Rect2(at, Vector2(wide, 0)), padding)
+	var panel: PanelContainer = column.get_parent()
+	# Its height is only known once the text has wrapped.
+	panel.minimum_size_changed.connect(panel.reset_size)
+	return column
+
+
 # A dark tray to hold one thing on a plate.
 static func tray(parent: Node, margin := 8.0, color := DARK) -> PanelContainer:
 	var panel := PanelContainer.new()
@@ -326,16 +335,12 @@ static func gauge(parent: Node, part: float, color: Color, wide := 90.0) -> void
 	parent.add_child(out)
 
 
-# Great chevrons over a dark floor, for the title and results. Orange, or red for bad news.
-static func backdrop(parent: Node, bad := false) -> void:
-	var out := Control.new()
-	out.size = Vector2(1280, 720)
-	out.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	out.draw.connect(func() -> void:
-		out.draw_rect(Rect2(0, 0, 1280, 720), Color("a82f2b") if bad else ORANGE)
-		for x in [430, 790]:
-			for flip in [0, 720]:
-				out.draw_colored_polygon(PackedVector2Array([Vector2(x, flip), Vector2(x + 180, flip), Vector2(x + 510, 360), Vector2(x + 330, 360)]), Color("93241f") if bad else ORANGE_DEEP)
-		out.draw_rect(Rect2(0, 598, 1280, 14), PLATE)
-		out.draw_rect(Rect2(0, 612, 1280, 108), Color("15182a")))
-	parent.add_child(out)
+# A picture that fills the whole screen.
+static func fill_picture(parent: Node, picture: TextureRect) -> void:
+	picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	picture.size = Vector2(1280, 720)
+	picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	picture.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(picture)
+

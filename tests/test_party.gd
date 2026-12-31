@@ -166,7 +166,7 @@ func _test_whole_battle(teams: Array) -> void:
 	if host.stage != HostGame.Stage.PLAY:
 		return
 	# Follow it from the last player's side.
-	var copy := Match.new(host._terrain, 0, teams.max() + 1)
+	var copy := Skirmish.new(host._terrain, host.mode, teams, host.sites)
 	for player in count:
 		for entry in armies[player]:
 			copy.add(Fighter.new(entry, teams[player]))
@@ -278,6 +278,7 @@ func _teams() -> void:
 	# The order they got in isn't known, so go by where they are in the lobby.
 	var order := _players()
 	_host().set_ffa(false)
+	_host().set_mode("egg")
 	for i in 4:
 		_host().pick_team(i, 0)
 	await _until(func() -> bool: return games[0].lobby._start_button.disabled, "one team can't fight itself")
@@ -290,11 +291,15 @@ func _teams() -> void:
 	order[1].lobby.session.send({"type": "team", "team": 77})
 	await _until(func() -> bool: return _host()._members.map(func(m: Dictionary) -> int: return m["team"]) == [0, 0, 1, 1], "two teams of two")
 	await _shot("lobby_teams")
+	await _until(func() -> bool: return games.all(func(b: Battle) -> bool: return b.lobby._game_buttons[2].button_pressed and b.lobby._terms.text.contains("nest")), "everyone sees the game mode")
+	_expect(games.slice(1).all(func(b: Battle) -> bool: return b.lobby._game_buttons[0].disabled) and not games[0].lobby._game_buttons[0].disabled, "which only the host can change")
 	games[0].lobby._start_button.pressed.emit()
 	await _until(func() -> bool: return games.all(func(b: Battle) -> bool: return b.phase == Battle.Phase.PREP and b.online != null), "everyone is choosing an army")
 	var game: HostGame = _host()._game
 	_expect(order.map(func(b: Battle) -> int: return b.my_side) == [0, 0, 1, 1] and order.map(func(b: Battle) -> int: return b.me) == [0, 1, 2, 3], "on the right sides")
 	_expect(games.all(func(b: Battle) -> bool: return b.terrain.players == 4 and b.gold == 700), "on a map for four, with the gold that was set")
+	_expect(games.all(func(b: Battle) -> bool: return b.skirmish.mode == "egg" and b.skirmish.sites == game.sites and b.mission_view._eggs.size() == 4 and b.terrain.biome == game._terrain.biome), "with the same eggs and biome")
+	await _shot("prep_egg")
 	await _choose_armies(order)
 	await _until(func() -> bool: return games.all(func(b: Battle) -> bool: return b.phase == Battle.Phase.BATTLE), "the battle starts")
 	await _shot("battle_teams")
@@ -349,15 +354,21 @@ func _teams() -> void:
 	order[0]._tell({"type": "resign"})
 	await _until(func() -> bool: return order.slice(0, 3).all(func(b: Battle) -> bool: return b.phase == Battle.Phase.OVER), "the battle ends when a team has nobody left")
 	_expect(game.game.winner == 1 and order[2].status_label.text.begins_with("Victory") and order[0].status_label.text.begins_with("Defeat"), "the other team wins: %s" % order[0].status_label.text)
+	_expect(order[2].win_screen.visible and order[2].win_screen.picture.texture.resource_path.ends_with("win_1.webp"), "the winner gets a picture in their colour")
+	_expect(not order[0].win_screen.visible and not order[1].win_screen.visible, "the others don't")
 	await _shot("battle_over")
 	# One player is gone, so playing again starts from the lobby.
 	for b in order.slice(0, 3):
-		b._on_fight_pressed()
+		if b.win_screen.visible:
+			b.win_screen.rematch_button.pressed.emit()
+		else:
+			b._on_fight_pressed()
 	await _until(func() -> bool: return order.slice(0, 3).all(func(b: Battle) -> bool: return b.online == null and b.lobby._people.is_visible_in_tree()) and _rows(0) == 3, "back to the lobby")
 	order[3].lobby._join()
 	await _until(func() -> bool: return games[0].lobby._answer_row.visible, "where there is room again")
 	games[0].lobby._answer(true)
 	await _until(func() -> bool: return range(4).all(func(i: int) -> bool: return _rows(i) == 4), "for all four")
+	_expect(not order[2].win_screen.visible, "and the picture is gone")
 
 
 # Somebody leaves while choosing an army.
@@ -373,6 +384,7 @@ func _setup_lost() -> void:
 
 # Three on their own, to the end.
 func _free_for_all() -> void:
+	_host().set_mode("uplink")
 	_host().start_battle()
 	var order := _players()
 	_expect(order.size() == 3, "three are left")

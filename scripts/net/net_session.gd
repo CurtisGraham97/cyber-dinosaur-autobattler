@@ -70,6 +70,7 @@ var _known := {}
 # Guests waiting for an answer, as {slot, name, id}.
 var _asking: Array[Dictionary] = []
 var _ffa := true
+var _mode := Skirmish.DEATHMATCH
 var _coop := false
 var _saved: Campaign
 var _game: HostedGame
@@ -158,6 +159,12 @@ func set_ffa(on: bool) -> void:
 	_share_lobby()
 
 
+# Host only: which of Skirmish.MODES to play.
+func set_mode(mode: String) -> void:
+	_mode = mode
+	_share_lobby()
+
+
 # Host only: why the battle can't start yet, or "".
 func start_problem() -> String:
 	if _members.size() < 2:
@@ -177,7 +184,7 @@ func start_battle() -> void:
 		_turn_away(guest["slot"], "started")
 	_asking.clear()
 	var teams: Array = range(_members.size()) if _ffa else _members.map(func(m: Dictionary) -> int: return m["team"])
-	_run_game(HostGame.new(_members.map(func(m: Dictionary) -> String: return m["name"]), teams, _seconds, _budget))
+	_run_game(HostGame.new(_members.map(func(m: Dictionary) -> String: return m["name"]), teams, _seconds, _budget, _mode))
 
 
 func _run_game(game: HostedGame) -> void:
@@ -239,7 +246,7 @@ func _share_lobby(note := "") -> void:
 		return
 	for i in _members.size():
 		_on_outgoing(i, {"type": "lobby", "names": _members.map(func(m: Dictionary) -> String: return m["name"]),
-				"teams": _members.map(func(m: Dictionary) -> int: return m["team"]), "ffa": _ffa, "you": i, "budget": _budget, "seconds": _seconds, "note": note})
+				"teams": _members.map(func(m: Dictionary) -> int: return m["team"]), "ffa": _ffa, "mode": _mode, "you": i, "budget": _budget, "seconds": _seconds, "note": note})
 
 
 # --- The connection

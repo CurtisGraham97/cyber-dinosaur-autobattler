@@ -96,6 +96,7 @@ func _visit_tech(run: Campaign) -> void:
 func _fight(run: Campaign, no_lose: bool) -> void:
 	var stop := run.stop()
 	var land := Terrain.new()
+	land.biome = run.land().get("biome", Biome.DEFAULT)
 	land.generate(stop["seed"] % 10000)
 	var game := BotMission.new(land, randi(), stop["objective"])
 	var placed := game.deploy(run.make_wave(), run.depth(), stop["seed"])

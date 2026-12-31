@@ -16,6 +16,7 @@ const MAX_TIMEOUTS := 3
 # How long to hold a dropped guest's place, and how often.
 const HOLD_SECONDS := 180.0
 const MAX_DROPS := 3
+const MAX_MAPS := 60
 
 var names: Array
 # Which side each player is on.
@@ -23,8 +24,11 @@ var teams: Array
 # Seconds for each activation; 0 for no limit.
 var seconds: int
 var budget: int
+# Which of Skirmish.MODES is played, and where its sites are on this map.
+var mode: String
+var sites := []
 var stage := Stage.SETUP
-var game: Match
+var game: Skirmish
 
 var _terrain := Terrain.new()
 # Which starting place each player has.
@@ -43,11 +47,12 @@ var _timeouts := []
 var _rematch := []
 
 
-func _init(p_names: Array, p_teams: Array, p_seconds: int, p_budget := GOLD) -> void:
+func _init(p_names: Array, p_teams: Array, p_seconds: int, p_budget := GOLD, p_mode := Skirmish.DEATHMATCH) -> void:
 	names = p_names
 	teams = p_teams
 	seconds = p_seconds
 	budget = clampi(p_budget, MIN_GOLD, MAX_GOLD)
+	mode = p_mode
 	_seats = seats(teams)
 	_gone = _each(false)
 
@@ -59,10 +64,21 @@ static func seats(p_teams: Array) -> Array:
 	return range(p_teams.size()).map(func(player: int) -> int: return order.find(player))
 
 
-# Start choosing armies on a new map.
+# Start choosing armies on a new map, in any of the biomes.
 func begin() -> void:
 	stage = Stage.SETUP
-	_terrain.generate(_random(1_000_000), names.size(), true)
+	sites = []
+	_terrain.biome = Biome.TYPES.keys()[_random(Biome.TYPES.size())]
+	# Some maps have no fair place for an objective, such as those with a lake in the middle.
+	for attempt in MAX_MAPS:
+		_terrain.generate(_random(1_000_000), names.size(), true)
+		sites = Skirmish.plan(_terrain, mode, teams)
+		if mode == Skirmish.DEATHMATCH or not sites.is_empty():
+			break
+	if sites.is_empty():
+		# Practically unreachable.
+		mode = Skirmish.DEATHMATCH
+	game = _new_game()
 	_armies = names.map(func(_n: String) -> Array: return [])
 	_rematch = _each(false)
 	_out = _each(false)
@@ -174,7 +190,7 @@ func _try_rematch() -> void:
 func _receive_army(player: int, entries: Array) -> void:
 	if stage != Stage.SETUP or not _armies[player].is_empty():
 		return
-	if Match.check_army(entries, _seats[player], _terrain, budget) != "":
+	if Match.check_army(entries, _seats[player], _terrain, budget, game.obstacles) != "":
 		_notice(player, "bad_army", player)
 		return
 	# Everyone is sent these, so names are cleaned first.
@@ -188,7 +204,7 @@ func _receive_army(player: int, entries: Array) -> void:
 		return
 
 	stage = Stage.PLAY
-	game = Match.new(_terrain, 0, teams.max() + 1)
+	game = _new_game()
 	game.roller = fair_roll
 	for p in names.size():
 		for entry in _armies[p]:
@@ -201,6 +217,10 @@ func _receive_army(player: int, entries: Array) -> void:
 	for p in names.size():
 		_send_start(p)
 	_update_pause()
+
+
+func _new_game() -> Skirmish:
+	return Skirmish.new(_terrain, mode, teams, sites)
 
 
 func _receive_command(player: int, seq: int, command: Dictionary) -> void:
@@ -257,7 +277,8 @@ func _tell_others(player: int, code: String) -> void:
 
 
 func _send_setup(player: int) -> void:
-	outgoing.emit(player, {"type": "setup", "names": names, "teams": teams, "you": player, "terrain": _terrain.to_bytes(), "budget": budget, "seconds": seconds})
+	outgoing.emit(player, {"type": "setup", "names": names, "teams": teams, "you": player, "terrain": _terrain.to_bytes(),
+			"biome": _terrain.biome, "mode": mode, "sites": sites, "budget": budget, "seconds": seconds})
 
 
 func _send_start(player: int) -> void:

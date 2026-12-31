@@ -215,7 +215,7 @@ func _add_model(scene: PackedScene, length: float, y: float, f: Fighter) -> floa
 	var model: Node3D = scene.instantiate()
 	_pivot.add_child(model)
 	_model = model
-	_bones_path = BONES % [f.type_id, f.type_id]
+	_bones_path = GearRig.BOSS_PARTS[f.look][2] if GearRig.BOSS_PARTS.has(f.look) else BONES % [f.type_id, f.type_id]
 	GearRig._mark(model)
 	var bounds := AABB()
 	for mesh: MeshInstance3D in model.find_children("*", "MeshInstance3D", true, false):
@@ -224,6 +224,7 @@ func _add_model(scene: PackedScene, length: float, y: float, f: Fighter) -> floa
 		mesh.material_overlay = _ghost_material
 	# After measuring the body, so weapons don't shrink the dino.
 	var top := maxf(bounds.end.y, GearRig.attach(model, f.type_id, f.gear))
+	GearRig.attach_boss_part(model, f.look)
 	_bombs = model.find_child("bomb", true, false) as Node3D
 	# Fit the longest side, which is the wingspan for flyers.
 	var ratio := length / maxf(maxf(bounds.size.x, bounds.size.z), 0.01)

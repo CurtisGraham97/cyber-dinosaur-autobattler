@@ -15,10 +15,12 @@ func texture(id: String) -> Texture2D:
 	return dino_texture({"id": id})
 
 
-# A dino wearing its gear: {id, gear}, such as a roster entry. size is in pixels.
+# A dino wearing its gear: {id, gear}, such as a roster entry, and "look" for a boss's name.
+# size is in pixels.
 func dino_texture(dino: Dictionary, size := SIZE) -> Texture2D:
 	var gear: Dictionary = dino.get("gear", {})
-	var key: String = dino["id"]
+	var look: String = dino.get("look", "")
+	var key: String = dino["id"] + ("" if look == "" else " as " + look)
 	var items := gear.keys()
 	items.sort()
 	for item in items:
@@ -26,7 +28,7 @@ func dino_texture(dino: Dictionary, size := SIZE) -> Texture2D:
 	if size != SIZE:
 		key += " %d" % size.x
 	if not _textures.has(key):
-		_textures[key] = _photograph(dino["id"], gear, size)
+		_textures[key] = _photograph(dino["id"], gear, size, look)
 	return _textures[key]
 
 
@@ -38,11 +40,11 @@ func item_texture(id: String, tier := 1) -> Texture2D:
 	return _textures[path]
 
 
-func _photograph(id: String, gear: Dictionary, size: Vector2i) -> Texture2D:
+func _photograph(id: String, gear: Dictionary, size: Vector2i, look: String) -> Texture2D:
 	var studio := _studio()
 	studio.size = size
 	var figure := Figure.new()
-	figure.setup(Fighter.new({"id": id, "hex": Vector2i.ZERO, "gear": gear}, 0))
+	figure.setup(Fighter.new({"id": id, "hex": Vector2i.ZERO, "gear": gear, "look": look}, 0))
 	figure.clear_marks()
 	studio.add_child(figure)
 	_remove_ghost(figure)
@@ -54,8 +56,9 @@ func _photograph(id: String, gear: Dictionary, size: Vector2i) -> Texture2D:
 
 
 # A dino seen from low down that keeps moving, and roars now and then, for the title screen.
-# Freed by whoever adds it. Its "feet" metadata is how far down the picture they are, 0 to 1.
-static func live(id: String, gear: Dictionary, size: Vector2i) -> SubViewport:
+# Freed by whoever adds it. Its metadata has how far down the picture its "feet" and "top" are, and
+# how "long" it is, all as parts of the picture's height.
+static func live(id: String, gear: Dictionary, size: Vector2i, look := "") -> SubViewport:
 	var stage := SubViewport.new()
 	stage.size = size
 	stage.own_world_3d = true
@@ -67,7 +70,7 @@ static func live(id: String, gear: Dictionary, size: Vector2i) -> SubViewport:
 	sun.shadow_enabled = true
 	stage.add_child(sun)
 	var figure := Figure.new()
-	figure.setup(Fighter.new({"id": id, "hex": Vector2i.ZERO, "gear": gear}, 0))
+	figure.setup(Fighter.new({"id": id, "hex": Vector2i.ZERO, "gear": gear, "look": look}, 0))
 	figure.clear_marks()
 	figure.rotation_degrees.y = -48
 	stage.add_child(figure)
@@ -81,8 +84,12 @@ static func live(id: String, gear: Dictionary, size: Vector2i) -> SubViewport:
 	var away := maxf(length * size.y / size.x, tall) * 1.15 * 0.5 / tan(deg_to_rad(camera.fov * 0.5))
 	camera.position = Vector3(0, figure.lift + tall * 0.5, 0) + camera.basis.z * away
 	camera.environment = _soft_light()
-	var feet := camera.basis.inverse() * (Vector3(0, figure.lift, 0) - camera.position)
-	stage.set_meta("feet", 0.5 + feet.y / feet.z * 0.5 / tan(deg_to_rad(camera.fov * 0.5)))
+	# The head is nearer than the feet, so it looks higher.
+	var ends := {"feet": Vector3(0, figure.lift, 0), "top": Vector3(0, figure.height, length * 0.25)}
+	for end: String in ends:
+		var at: Vector3 = camera.basis.inverse() * (ends[end] - camera.position)
+		stage.set_meta(end, 0.5 + at.y / at.z * 0.5 / tan(deg_to_rad(camera.fov * 0.5)))
+	stage.set_meta("long", length * 0.5 / (away * tan(deg_to_rad(camera.fov * 0.5))))
 	var timer := Timer.new()
 	timer.wait_time = 7.0
 	timer.autostart = true

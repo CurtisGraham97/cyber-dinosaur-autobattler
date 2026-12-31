@@ -12,17 +12,9 @@ const FADE := 1.2
 # Music is mastered loud, so sit it under the effects.
 const MUSIC_DB := -8.0
 const BUSES := ["Music", "Sounds"]
-# The music for each kind of fight. Each battle gets one of its list at random, but not the
-# one from the battle before.
-const FIGHTS := {
-	"defend": ["siege", "steel", "hunt"],
-	"escort": ["chase", "stampede", "swarm"],
-	"rescue": ["chase", "stampede", "swarm"],
-	"boss": ["boss", "apex"],
-}
-# Any other fight, and online battles.
-const ANY_FIGHT := ["battle", "hunt", "swarm", "steel", "stampede"]
-const DUELS := ["battle", "chase", "siege", "hunt", "swarm", "steel", "stampede"]
+# Battles play these one after another in a random order, and boss fights the boss ones.
+const BATTLE_SONGS := ["battle", "chase", "siege", "hunt", "swarm", "steel", "stampede"]
+const BOSS_SONGS := ["boss", "apex"]
 # What a dino's own attack sounds like. The rest only make the sound of the blow.
 const STRIKES := {
 	"compy": "bite", "raptor": "bite", "ptera": "bite", "spino": "bite", "trex": "bite",
@@ -41,8 +33,11 @@ var muted := false
 
 var _effects := AudioStreamPlayer.new()
 var _track := ""
-# The music of the latest battle.
-var _fought := ""
+# The songs being played one after another, or empty when a single track is on repeat.
+var _songs: Array = []
+# What is left of each list of songs before it is shuffled again. Kept between battles.
+var _left := {}
+var _last_song := ""
 var _player: AudioStreamPlayer
 
 
@@ -161,9 +156,16 @@ static func play(id: String, volume_db := 0.0, pitch := 1.0) -> void:
 	playback.play_stream(load(path), 0.0, volume_db, pitch * randf_range(0.95, 1.05))
 
 
+func _process(_delta: float) -> void:
+	# The next song fades in over the end of this one.
+	if not _songs.is_empty() and _player.get_playback_position() >= _player.stream.get_length() - FADE:
+		_next_song()
+
+
 # Change the music, fading from one track to the next. Does nothing if it is already on.
 static func music(track: String) -> void:
 	if _me != null and _me._track != track:
+		_me._songs = []
 		_me._change_music(track)
 
 
@@ -172,15 +174,25 @@ static func travel(continent: int) -> void:
 	music("map" if continent % 2 == 0 else "trek")
 
 
-# A battle, by its objective, or "" for an online one. Called all through the battle, so it
-# keeps to a track that fits.
+# A battle, by its objective, or "" for an online one. Does nothing if its songs are already on.
 static func fight(objective: String) -> void:
-	var tracks: Array = DUELS if objective == "" else FIGHTS.get(objective, ANY_FIGHT)
-	if _me == null or _me._track in tracks:
-		return
-	var fresh := tracks.filter(func(track: String) -> bool: return track != _me._fought)
-	_me._fought = fresh.pick_random()
-	music(_me._fought)
+	var songs := BOSS_SONGS if objective == "boss" else BATTLE_SONGS
+	if _me != null and _me._songs != songs:
+		_me._songs = songs
+		_me._next_song()
+
+
+# Every song in the list plays once before any comes round again.
+func _next_song() -> void:
+	var left: Array = _left.get_or_add(_songs, [])
+	if left.is_empty():
+		left.append_array(_songs)
+		left.shuffle()
+		# Never the same song twice in a row, even from one battle to the next.
+		if left.back() == _last_song:
+			left.reverse()
+	_last_song = left.pop_back()
+	_change_music(_last_song)
 
 
 func _change_music(track: String) -> void:

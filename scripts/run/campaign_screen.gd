@@ -18,12 +18,19 @@ signal left
 const EDGE := 20.0
 # Where the strip of dinos along the bottom starts.
 const FOOTER := 602.0
+# Where the star dino of a page stands. If Portraits puts its top above STAR_HIGHEST it would run off
+# the page, so it is shrunk to bring that down to STAR_TOP. Heads can reach 50 above where it says.
+const STAR_FEET := 620.0
+const STAR_HIGHEST := 20.0
+const STAR_TOP := 70.0
 
 var run: Campaign
 # Whether the title is showing.
 var at_title := false
 
 var portraits := Portraits.new()
+# Shows the story over this screen; see Story.
+var story := StoryScreen.new()
 
 var _map := WorldMap.new()
 var _map_page := Control.new()
@@ -54,6 +61,10 @@ var _notice := Label.new()
 var _naming := {}
 # Shows the page's dinos again, for a new name.
 var _redraw := Callable()
+# A boss has fallen, so the next map is of a new continent.
+var _arriving := false
+# How the run ended has been told.
+var _end_told := false
 
 
 func _ready() -> void:
@@ -124,20 +135,21 @@ func show_title(message := "") -> void:
 	Sound.music("title")
 	_coop = false
 	_result = {}
+	_arriving = false
+	story.dismiss()
 	set_notice("")
 	_open(_page)
 	at_title = true
 	run = null
-	Rig.backdrop(_page)
+	_show_country(Biome.TYPES.keys().pick_random(), true)
 	_show_star("trex", {"rockets": 3, "armour": 2, "shield": 2})
 
-	var column := Rig.plate(_page, Rect2(44, 44, 400, 632), 26.0)
-	column.add_theme_constant_override("separation", 12)
-	var title := Rig.heading(column, "Dino-\nStrike", 124)
-	title.add_theme_constant_override("line_spacing", -46)
+	var column := Rig.fitted_plate(_page, Vector2(44, 44), 400, 26.0)
+	column.add_theme_constant_override("separation", 11)
+	var title := Rig.heading(column, "Dino-\nStrike", 112)
+	title.add_theme_constant_override("line_spacing", -42)
 	Rig.stripes(column, Rect2(0, 0, 0, 14))
 	Rig.wrapped(column, message if message != "" else "Fight across seven continents.", 17)
-	Rig.space(column)
 	var saved := Campaign.load_save()
 	if saved != null:
 		var go_on := _title_button(column, "Continue", _resume.bind(saved), true)
@@ -236,6 +248,7 @@ func _start(starter: String) -> void:
 	run = Campaign.begin([starter], randi(), _world)
 	run.save()
 	show_map()
+	story.tell([Story.opening(_world, starter, Story.record()), Story.arrival(run)])
 
 
 # Carry on from wherever the save was made.
@@ -275,6 +288,8 @@ func show_shared(p_run: Campaign, message: Dictionary, me: int, names: Array) ->
 	_ready_to_go = message["ready"]
 	_world = message["world"]
 	_asked = false
+	# Both players get the same words, so nothing that only one PC remembers.
+	var starting := run == null and p_run != null and p_run.continent == 0 and p_run.row == -1 and p_run.state == Campaign.WAITING
 	run = p_run
 	set_notice("")
 	if not message["result"].is_empty():
@@ -292,6 +307,8 @@ func show_shared(p_run: Campaign, message: Dictionary, me: int, names: Array) ->
 		_show_eggs()
 	else:
 		show_map()
+	if starting:
+		story.tell([Story.opening(run.world_id, "", {"losses": {}, "won": {}}), Story.arrival(run)])
 
 
 func _vote(choice: int) -> void:
@@ -326,6 +343,10 @@ func show_map() -> void:
 						"color": Color.WHITE if player == _me else Unit.PARTNER_COLOR})
 	_map.open(run)
 	_set_hint("")
+	_end_told = false
+	if _arriving:
+		_arriving = false
+		story.tell([Story.arrival(run)])
 
 
 func _fill_map_army() -> void:
@@ -477,9 +498,10 @@ func _show_tech() -> void:
 # A scene at a mystery stop: what it is, then the choices or what came of one.
 func _show_event() -> void:
 	_open(_page)
-	Rig.backdrop(_page)
 	var scene := run.scene()
-	_show_star(scene["star"], {}, 0.74)
+	var picture := TextureRect.new()
+	picture.texture = load("res://assets/story/mystery_%s.webp" % run.stop()["event"])
+	Rig.fill_picture(_page, picture)
 	var top := Rig.header(_page)
 	_fill_top(top, "Mystery", "%s, continent %d of %d" % [run.land()["name"], run.continent + 1, run.world.size()])
 	_centre_row(top)
@@ -488,6 +510,7 @@ func _show_event() -> void:
 	Rig.heading(column, scene["name"], 46)
 	Rig.stripes(column, Rect2(0, 0, 0, 12))
 	Rig.wrapped(column, scene["text"], 17, Rig.TEXT)
+	Rig.wrapped(column, Mystery.WORLD_LINES[run.stop()["event"]][run.world_id], 17, Rig.GOLD)
 	Rig.space(column)
 	var chosen: int = run.shop()["chosen"]
 	if chosen == -1:
@@ -638,6 +661,11 @@ func show_result(result: Dictionary) -> void:
 	Sound.travel(run.continent)
 	if run.won or run.lost:
 		_show_end()
+		if not _end_told:
+			_end_told = true
+			story.tell([Story.ending(run)])
+			if run.saves and not _coop:
+				Story.note_end(run)
 	elif not run.spoils.is_empty():
 		_show_spoils(result)
 	else:
@@ -663,10 +691,12 @@ func _has_eggs() -> bool:
 # The Hatchery's choice of dinos from a rescued clutch.
 func _show_eggs() -> void:
 	_open(_page)
-	Rig.backdrop(_page)
+	_backdrop(true, run.continent)
 	var full: bool = run.army().size() >= Campaign.ARMY_LIMIT[run.players]
-	Rig.heading(_page, "The eggs hatch", 76, Rig.INK).position = Vector2(44, 24)
-	Rig.label(_page, "Your army is full, so you get gold for the one you choose." if full else "Choose the one that joins you.", 20, Rig.INK).position = Vector2(48, 124)
+	var top := Rig.plate(_page, Rect2(44, 24, 587, 136), 18.0)
+	top.add_theme_constant_override("separation", 0)
+	Rig.heading(top, "The eggs hatch", 58)
+	Rig.label(top, "Your army is full, so you get gold for the one you choose." if full else "Choose the one that joins you.", 18, Rig.SOFT)
 	for i in run.eggs[run.me].size():
 		var id: String = run.eggs[run.me][i]
 		var card := Rig.plate(_page, Rect2(44.0 + 605.0 * i, 176, 587, 500), 22.0)
@@ -686,7 +716,7 @@ func _show_eggs() -> void:
 
 # The plate for how things went. A dino of the winning side stands beside it, or the one given.
 func _result_plate(victory: bool, newcomer := "") -> VBoxContainer:
-	Rig.backdrop(_page, not victory)
+	_backdrop(victory, run.continent)
 	var own := run.army()
 	if not victory:
 		_show_star(run.land()["boss"][0], WorldAtlas.BOSS_GEAR[run.continent])
@@ -698,17 +728,58 @@ func _result_plate(victory: bool, newcomer := "") -> VBoxContainer:
 			if not run.roster[i]["wounded"] and Catalog.cost(run.roster[i]["id"]) > Catalog.cost(star["id"]):
 				star = run.roster[i]
 		_show_star(star["id"], star["gear"])
-	var column := Rig.plate(_page, Rect2(44, 44, 420, 632), 26.0)
+	var column := Rig.fitted_plate(_page, Vector2(44, 44), 420, 26.0)
 	column.add_theme_constant_override("separation", 12)
 	return column
 
 
-# A live dino standing on the floor of the backdrop.
-func _show_star(id: String, gear: Dictionary, scaled := 1.0) -> void:
+# The country of a continent, after a battle there.
+func _backdrop(won: bool, continent: int) -> TextureRect:
+	return _show_country(run.land(continent).get("biome", Biome.DEFAULT), won)
+
+
+func _show_country(biome: String, won: bool) -> TextureRect:
+	var picture := TextureRect.new()
+	picture.texture = load("res://assets/story/back_%s_%s.webp" % [biome, "won" if won else "lost"])
+	Rig.fill_picture(_page, picture)
+	return picture
+
+
+# A live dino standing on the floor of the backdrop, with its whole head on the page.
+func _show_star(id: String, gear: Dictionary) -> void:
 	var stage := Portraits.live(id, gear, Vector2i(1650, 1192))
 	_page.add_child(stage)
+	var feet: float = stage.get_meta("feet")
+	var reach: float = 923.0 * (feet - stage.get_meta("top"))
+	var scaled := 1.0
+	# The Brachiosaurus is left with its head cut off by the top of the page. That is a deliberate
+	# joke, which the game's owner asked to keep: don't fix it.
+	if id != "brachio" and STAR_FEET - reach < STAR_HIGHEST:
+		scaled = (STAR_FEET - STAR_TOP) / reach
 	var tall := 923.0 * scaled
-	Rig.picture(_page, stage.get_texture(), Vector2(1278.0 * scaled, tall)).position = Vector2(64.0 + 850.0 * (1.0 - scaled), 620.0 - tall * stage.get_meta("feet"))
+	var left := 64.0 + 850.0 * (1.0 - scaled)
+	var shadow := TextureRect.new()
+	shadow.texture = _shadow()
+	shadow.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	shadow.mouse_filter = MOUSE_FILTER_IGNORE
+	shadow.size = Vector2(0.75, 0.13) * tall * stage.get_meta("long")
+	shadow.position = Vector2(left + 639.0 * scaled, STAR_FEET - 14.0) - shadow.size / 2.0
+	_page.add_child(shadow)
+	Rig.picture(_page, stage.get_texture(), Vector2(1278.0 * scaled, tall)).position = Vector2(left, STAR_FEET - tall * feet)
+
+
+# A soft dark patch.
+func _shadow() -> GradientTexture2D:
+	var fade := Gradient.new()
+	fade.set_color(0, Color(0.05, 0.04, 0.1, 0.6))
+	fade.set_color(1, Color(0.05, 0.04, 0.1, 0.0))
+	fade.add_point(0.5, Color(0.05, 0.04, 0.1, 0.45))
+	var out := GradientTexture2D.new()
+	out.gradient = fade
+	out.fill = GradientTexture2D.FILL_RADIAL
+	out.fill_from = Vector2(0.5, 0.5)
+	out.fill_to = Vector2(1.0, 0.5)
+	return out
 
 
 func _result_button(column: Container, text: String, action: Callable, primary := false) -> void:
@@ -751,26 +822,29 @@ func _list_fallen(fallen: Array) -> String:
 
 # A boss has fallen: what it cost, and the upgrades to pick from.
 func _show_spoils(result: Dictionary) -> void:
+	_arriving = true
 	_open(_page)
-	Rig.backdrop(_page)
+	# Only a strip shows above the upgrades: the part with the ground.
+	_backdrop(true, run.continent - 1).position.y = -330
 	var boss: Array = run.land(run.continent - 1)["boss"]
 	Rig.picture(_page, portraits.dino_texture({"id": boss[0], "gear": {}}, Vector2i(960, 520)), Vector2(560, 303)).position = Vector2(700, 6)
-	var column := VBoxContainer.new()
-	column.position = Vector2(44, 26)
-	column.custom_minimum_size.x = 640
+	var column := Rig.fitted_plate(_page, Vector2(44, 18), 600, 18.0)
 	column.add_theme_constant_override("separation", 4)
-	_page.add_child(column)
-	Rig.heading(column, "%s is won" % run.land(run.continent - 1)["name"], 84, Rig.INK)
-	Rig.wrapped(column, "%s has fallen. Your dinos are healed.\nNext: %s, continent %d of %d." % [boss[1], run.land()["name"], run.continent + 1, run.world.size()], 18, Rig.INK)
+	var top := HBoxContainer.new()
+	column.add_child(top)
+	Rig.heading(top, "%s is won" % run.land(run.continent - 1)["name"], 52)
+	Rig.wrapped(column, "%s has fallen. %s" % [boss[1], Story.aftermath(run, run.continent - 1)], 17, Rig.TEXT)
+	Rig.wrapped(column, "Your dinos are healed. Next: %s, continent %d of %d." % [run.land()["name"], run.continent + 1, run.world.size()], 16)
 	if not result.is_empty():
-		Rig.heading(column, "+%d gold" % result["gold"], 38, Rig.INK)
+		Rig.space(top)
+		Rig.heading(top, "+%d gold" % result["gold"], 32, Rig.GOLD)
 		var fell := []
 		if not result["wounded"].is_empty():
 			fell.append("Fell but recovered: %s." % _list_fallen(result["wounded"]))
 		if not result["dead"].is_empty():
 			fell.append("Lost for good: %s." % _list_fallen(result["dead"]))
 		if not fell.is_empty():
-			Rig.wrapped(column, "\n".join(fell), 16, Rig.INK)
+			Rig.wrapped(column, "\n".join(fell), 15)
 
 	var floor_color := ColorRect.new()
 	floor_color.color = Rig.DARK

@@ -11,9 +11,10 @@ extends RefCounted
 # is what the plan has there, which can be off by one hex from place to place. Walls stand
 # between neighbours, with ways round both ends of them and through the middle.
 
-enum { GRASS, ROCK, SAND, WATER, TREES }
+# Lava is what some biomes have for water. Only flyers can cross it.
+enum { GRASS, ROCK, SAND, WATER, TREES, LAVA }
 
-const NAMES := {GRASS: "Grass", ROCK: "Rock", SAND: "Sand", WATER: "Water", TREES: "Trees"}
+const NAMES := {GRASS: "Grass", ROCK: "Rock", SAND: "Sand", WATER: "Water", TREES: "Trees", LAVA: "Lava (only flyers can cross)"}
 
 # The most a map for two can cover. Both are odd, so that there is a middle.
 const COLS := 27
@@ -94,7 +95,7 @@ var size := COLS
 # Where each side may deploy, as sets of hexes, when it isn't at the ends of the map. A Mission
 # sets this.
 var zones := []
-# How it looks; see biome.gd. It changes nothing else.
+# How it looks, and whether it has lava for water; see biome.gd. Set it before generating.
 var biome := Biome.DEFAULT
 var cells := {}
 var heights := {}
@@ -223,7 +224,7 @@ func load_bytes(bytes: PackedByteArray, p_players := 2, skirmish := false) -> bo
 	if bytes.size() != all.size() * 2:
 		return false
 	for i in range(0, bytes.size(), 2):
-		if (bytes[i] > TREES and bytes[i] != NOTHING) or bytes[i + 1] > MAX_HEIGHT:
+		if (bytes[i] > LAVA and bytes[i] != NOTHING) or bytes[i + 1] > MAX_HEIGHT:
 			return false
 	var before := [players, size]
 	players = p_players
@@ -247,7 +248,7 @@ func load_bytes(bytes: PackedByteArray, p_players := 2, skirmish := false) -> bo
 
 # Whether a dino could be on a hex at all, if only to fly over it.
 func can_enter(hex: Vector2i, tags: Array) -> bool:
-	return cells.has(hex) and (cells[hex] != TREES or "small" in tags or "flying" in tags)
+	return cells.has(hex) and ("flying" in tags or cells[hex] != LAVA and (cells[hex] != TREES or "small" in tags))
 
 
 # Whether it could stop there.
@@ -292,7 +293,7 @@ func _is_clear(a: Vector2, b: Vector2, steps: int) -> bool:
 
 # Dry ground that any dino can stand on.
 func is_open(hex: Vector2i) -> bool:
-	return cells[hex] != WATER and cells[hex] != TREES and not cut_off.has(hex)
+	return not cells[hex] in [WATER, TREES, LAVA] and not cut_off.has(hex)
 
 
 # What to call a hex.
@@ -456,7 +457,7 @@ func _set_ground(kind: Dictionary, height: Dictionary, noise: FastNoiseLite) -> 
 	for hex in hexes(size):
 		if not kind.has(hex):
 			continue
-		cells[hex] = ROCK if kind[hex] == CLIFF else kind[hex]
+		cells[hex] = ROCK if kind[hex] == CLIFF else Biome.liquid(biome) if kind[hex] == WATER else kind[hex]
 		heights[hex] = 0 if kind[hex] == WATER else maxi(roundi(height[hex]), 1)
 	# Ease the ground down towards water, so that only cliffs are steep.
 	var changed := true
@@ -602,7 +603,7 @@ func _in_ring(place: Vector2, edge: float, bays: Array, noise: FastNoiseLite) ->
 
 
 # Everyone needs room to deploy, and dry ways for the biggest dinos to every other army, through
-# the middle and round the outside. Nowhere may be closed off to them except forests and cliff
+# the middle and round the outside. Nowhere may be closed off to them except forests, lava and cliff
 # tops, and nobody may have a much shorter way to a neighbour than the rest.
 func _is_ring_playable() -> bool:
 	for k in players:
@@ -613,7 +614,7 @@ func _is_ring_playable() -> bool:
 			break
 	var reached := _walk([])
 	for hex in cells:
-		if not reached.has(hex) and cells[hex] != TREES and (not cut_off.has(hex) or cells[hex] != ROCK):
+		if _is_closed_off(hex, reached):
 			return false
 	var inside := _walk([], func(hex: Vector2i) -> bool: return cells[hex] != WATER and _from_middle(hex).length() < float(RINGS[players]["seat"]) - 1.0 \
 			or range(players).any(func(k: int) -> bool: return in_zone(hex, k)))
@@ -666,14 +667,20 @@ func _find_cut_off() -> void:
 	cut_off.clear()
 	var reached := _walk(["small"])
 	for hex in cells:
-		if not reached.has(hex):
+		if not reached.has(hex) and cells[hex] != LAVA:
 			cut_off[hex] = true
 
 
+# Whether big dinos, who can get to the hexes in `reached`, should be able to get to this one too.
+# Small ones have to be able to get to every forest.
+func _is_closed_off(hex: Vector2i, reached: Dictionary) -> bool:
+	return not reached.has(hex) and cells[hex] != LAVA and (cells[hex] != ROCK if cut_off.has(hex) else cells[hex] != TREES)
+
+
 # Every lane has to be open to the biggest dinos with dry feet, and nowhere may be closed off
-# to them except forests and cliff tops. Both halves of the zones need room to deploy.
+# to them except forests, lava and cliff tops. Both halves of the zones need room to deploy.
 func _is_playable() -> bool:
-	if not cells.has(home(0)) or cells[home(0)] in [TREES, WATER]:
+	if not cells.has(home(0)) or cells[home(0)] in [TREES, WATER, LAVA]:
 		return false
 	var seats := [0, 0]
 	for hex: Vector2i in cells:
@@ -683,7 +690,7 @@ func _is_playable() -> bool:
 		return false
 	var reached := _walk([])
 	for hex in cells:
-		if not reached.has(hex) and cells[hex] != TREES and (not cut_off.has(hex) or cells[hex] != ROCK):
+		if _is_closed_off(hex, reached):
 			return false
 	for lane in 3:
 		var dry := _walk([], func(hex: Vector2i) -> bool:

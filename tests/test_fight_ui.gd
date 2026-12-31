@@ -20,8 +20,10 @@ func _run() -> void:
 	await _frames(2)
 	await _test_naming_in_campaign()
 	await _test_toolbar()
+	await _test_arrivals()
 	await _test_odds()
 	await _test_army()
+	await _test_win()
 	print("ALL PASSED" if failures == 0 else "%d FAILED" % failures)
 	quit(failures)
 
@@ -141,6 +143,33 @@ func _test_toolbar() -> void:
 	_expect(battle.board.zoom == zoom and battle.game.fighters[0].hex == at and battle.chosen == 0, "the bars don't let clicks or the wheel through")
 
 
+# The pop-up for enemies who come later, but not for those there at the start.
+func _test_arrivals() -> void:
+	var game := battle.mission
+	var plate := battle.arrival_plate
+	_expect(not plate.visible and plate.lines.is_empty(), "nobody is announced at the start")
+	var events: Array[Dictionary] = []
+	for one: Array in [["raptor", {"laser": 2}], ["raptor", {"laser": 2}], ["ankylo", {"rockets": 1, "bomb": 1}], ["trike", {"shield": 1}]]:
+		game._arrive({"id": one[0], "hex": Vector2i.ZERO, "gear": one[1]}, events)
+	var turn := game.turn
+	game.turn = 1
+	await battle._play(events.slice(0, 1))
+	_expect(not plate.visible, "nor in the first turn")
+	game.turn = 3
+	# Shown as the last to be added, so that it is there to be looked at.
+	await battle._play(events.slice(1))
+	await _frames(2)
+	_expect(plate.visible and plate.lines == ["A Raptor with Laser II appeared!", "An Ankylo with Rockets I and a bomb appeared!", "A Trike appeared!"], "those who come later are, with their weapons: %s" % [plate.lines])
+	_expect(ArrivalPlate.describe([game.fighters[-3], game.fighters[-4]]) == ["A Raptor with Laser II appeared!  x2"], "two of a kind share a line")
+	_expect(Battle.FIELD.encloses(plate.get_global_rect()), "all of it on the map")
+	await create_timer(1.0).timeout
+	_expect(plate.visible and plate.modulate.a == 1.0, "it stays for a while")
+	await _shot("arrivals")
+	await create_timer(3.0).timeout
+	_expect(not plate.visible, "then goes")
+	game.turn = turn
+
+
 func _test_odds() -> void:
 	var game := battle.mission
 	var land := game.terrain
@@ -249,7 +278,7 @@ func _test_army() -> void:
 	session.set_process(false)
 	var land := Terrain.new()
 	land.generate(4, 2, true)
-	battle._on_setup({"type": "setup", "names": ["A", "B"], "teams": [0, 1], "you": 0, "terrain": land.to_bytes(), "budget": 900, "seconds": 60})
+	battle._on_setup({"type": "setup", "names": ["A", "B"], "teams": [0, 1], "you": 0, "terrain": land.to_bytes(), "biome": "meadow", "mode": "deathmatch", "sites": [], "budget": 900, "seconds": 60})
 	await _frames(2)
 	battle.army_buttons["trex"].pressed.emit()
 	battle.army_buttons["stego"].pressed.emit()
@@ -298,7 +327,6 @@ func _test_army() -> void:
 	_press(KEY_ESCAPE)
 	await _frames(2)
 	_expect(battle.army_bar.visible and not battle.stat_card.visible and not battle.menu.is_open(), "Escape goes back to buying")
-	battle._leave_online()
 
 
 # --- Doing things
@@ -322,6 +350,40 @@ func _move_to(at: Vector2) -> void:
 	event.position = at
 	event.global_position = at
 	root.push_input(event, true)
+
+
+# The picture for winning online, in each colour. Follows _test_army, which joins a pretend game.
+func _test_win() -> void:
+	var land := Terrain.new()
+	land.generate(4, 2, true)
+	for side in Unit.SIDE_COLORS.size():
+		battle.game = Match.new(land, 1, 6)
+		for k in 7:
+			battle.game.add(Fighter.new({"id": "raptor", "hex": Vector2i(2 + k * 2, 4), "gear": {}}, side if k < 3 else (side + 1) % 6))
+		battle.game.fighters[0].hp = 0.0
+		battle.my_side = side
+		battle.teams = [side, (side + 1) % 6]
+		battle.phase = Battle.Phase.BATTLE
+		battle.busy = true
+		battle._on_over({"type": "over", "winner": side, "reason": "resign" if side == 1 else "won"})
+		await create_timer(0.5).timeout
+		var win := battle.win_screen
+		_expect(win.visible and win.picture.texture.resource_path.ends_with("win_%d.webp" % side) and win.picture.size == Vector2(1280, 720), "side %d has a picture" % side)
+		_expect(_words(win).contains("B resigned." if side == 1 else "You beat B.") and _words(win).contains("2 of your 3 dinos are still standing."), "it says how it went: %s" % _words(win))
+		_expect(Rect2(0, 0, 1280, 720).encloses(win.rematch_button.get_parent().get_parent().get_global_rect()), "it fits")
+		if side == 1:
+			battle._on_notice("rematch", 1)
+			await _frames(2)
+			_expect(_words(win).contains("B wants a rematch."), "news shows on it")
+		await _shot("win_%d" % side)
+	_click(battle.win_screen.find_children("*", "Button", true, false)[1])
+	await _frames(2)
+	_expect(not battle.win_screen.visible and battle.fight_button.text == "Rematch" and battle.phase == Battle.Phase.OVER, "it can be put away to see the battlefield")
+	battle.phase = Battle.Phase.BATTLE
+	battle._on_over({"type": "over", "winner": battle.teams[1], "reason": "won"})
+	await _frames(2)
+	_expect(not battle.win_screen.visible, "losing has no picture")
+	battle._leave_online()
 
 
 func _click(control: Control) -> void:

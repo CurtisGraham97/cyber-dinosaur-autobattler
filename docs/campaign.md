@@ -7,7 +7,8 @@ A run crosses one of three made-up worlds, alone or with a friend. Each world ha
 | `campaign.gd` | The run: map generation, gold, army, shops, enemy strength, saving. **Most balance numbers are constants at the top** |
 | `world_atlas.gd` | The worlds: continents, their layout, order and bosses |
 | `objective.gd` | The five objectives and the boss fight: text, turn limits, rewards |
-| `mission.gd` | Rules of a battle with an objective. Extends `Match`, which online battles use unchanged |
+| `mission.gd` | Rules of a battle with an objective. Extends `Match` |
+| `skirmish.gd` | Rules of an online battle: deathmatch, uplink, capture the egg and sabotage, for 2 to 6 players. Extends `Match`. `skirmish_view.gd` shows its objectives |
 | `tech.gd` | Army-wide upgrades and their numbers, and conditions that last until the next boss falls |
 | `mystery.gd` | The scenes at mystery stops: text, choices, odds and effects |
 | `campaign_screen.gd`, `world_map.gd`, `map_icons.gd`, `portraits.gd` | Screens between battles |
@@ -19,6 +20,7 @@ A run crosses one of three made-up worlds, alone or with a friend. Each world ha
 
 - Every path across a continent has seven stops. Two rows are a ranch beside a tech shop, open to every path: one after two or three stops, one just before the boss. The other five stops are fights or mysteries.
 - One in five of those is a mystery, at most one in a row and never in the first. It turns out to be a scene with choices (60%), a fight that pays 20 gold extra (30%) or a shop (10%). The chances are constants in `campaign.gd`.
+- Each scene has one line that depends on the world (`WORLD_LINES` in `mystery.gd`), to follow the story in `story.md`. In Ossara it never names Mother.
 - A scene shows the odds of each choice. What comes of it is settled by the run's seed, so reloading doesn't change it. In co-op each player chooses for their own army.
 - A dino that falls comes back wounded (half flesh). If it falls again while wounded it is gone. Ranches heal for 10 gold; beating a boss heals everyone.
 - Winning an egg rescue also gives each player a random dino, or its price in gold if their army is full. It costs at most 30 gold on the first continent, 40 on the second and 50 on the third (`HATCH_MOST` in `campaign.gd`), and can be any kind after that.
@@ -52,7 +54,7 @@ W, A, S and D move the view and the scroll wheel zooms towards the mouse. If a d
 
 ## Biomes
 
-Each continent's `biome` in `world_atlas.gd` chooses how its battlefields look. It changes nothing else: every biome has the same five kinds of ground, with the same rules. Continents without one, and online battles, use the meadow. Every world has them in the same order: meadow, desert, frozen, jungle, volcano, mushroom, scrap.
+Each continent's `biome` in `world_atlas.gd` chooses how its battlefields look. It changes nothing else: every biome has the same five kinds of ground, with the same rules. Continents without one use the meadow. Online battles get one at random for every map. Every world has them in the same order: meadow, desert, frozen, jungle, volcano, mushroom, scrap.
 
 | Biome | Ossara | Gondra | Velucia | Trees are |
 |---|---|---|---|---|
@@ -64,7 +66,7 @@ Each continent's `biome` in `world_atlas.gd` chooses how its battlefields look. 
 | 6. Mushroom | Mirefall | Duskwold | Coral Veil | giant mushrooms |
 | 7. Scrap (machine graveyard) | The Maw | The Cradle | Deepheart | pylons and antennas |
 
-Lava and coolant count as water, and pylons as trees; the label under the mouse says so.
+Coolant counts as water, and pylons as trees; the label under the mouse says so. The volcano has lava where others have water (`"lava"` in `scripts/biome.gd`, `LAVA` in `terrain.gd`): only flyers can cross it or stop over it, and it gives nothing that water does. A map there is made again if lava closes off a lane or any other ground. An egg dropped over lava lands beside it.
 
 To add a biome, add its five tiles to `assets/models/terrain/source/build_biomes.py`, build them, and list it in `scripts/biome.gd`:
 
@@ -88,6 +90,12 @@ Up close, a continent is turned so that its route runs across the screen, whatev
 
 Rebuilding moves the stops, so runs already saved in that world will look different.
 
+## Story
+
+`scripts/run/story.gd` has the words and `scripts/ui/story_screen.gd` shows them over whatever is open, each with a picture from `assets/story`. `docs/story.md` has the outline.
+
+Pages come up when a run starts, on reaching each continent, before each boss (once, not on a second try) and when a run ends. How often each world has been lost, and which are won, is kept in `user://story.save`, for the words that open the next run. Co-op always shows the first opening, so that both players read the same.
+
 ## Co-op
 
 - Each player has their own army (up to 8 dinos), gold and shop stock. The route, lives and army-wide upgrades are shared.
@@ -109,6 +117,7 @@ godot --headless --path . --script tests/test_team_paint.gd
 godot --headless --path . --script tests/test_fight_ui.gd
 godot --headless --path . --script tests/test_campaign.gd
 godot --headless --path . --script tests/test_screens.gd
+godot --headless --path . --script tests/test_story.gd
 godot --headless --path . --script tests/test_coop.gd -- --relay=ws://127.0.0.1:9471
 godot --headless --path . --script tests/simulate_runs.gd -- strike 1 3
 godot --headless --path . --script tests/simulate_runs.gd -- strike+herd 1 3

@@ -402,6 +402,7 @@ func _update(events: Array[Dictionary]) -> void:
 		egg = carrier.hex
 		if not carrier.alive():
 			carrier = null
+			egg = _out_of_lava(egg)
 			obstacles[egg] = true
 			events.append({"type": "news", "text": "The egg was dropped!", "hex": egg})
 	if objective == "uplink":

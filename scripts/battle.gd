@@ -70,6 +70,8 @@ var _budget := 0
 var run: Campaign
 var mission: Mission
 var mission_view: MissionView
+# An online battle in its game mode, from when armies are chosen; null in any campaign.
+var skirmish: Skirmish
 
 # The battle being fought.
 var game: Match
@@ -152,6 +154,10 @@ var army_buttons := {}
 # Whose turn it is: everyone in order, and a plate that drops when it is this player's.
 var rail := TurnRail.new()
 var turn_plate := TurnPlate.new()
+# Says who has just joined the enemy.
+var arrival_plate := ArrivalPlate.new()
+# Covers an online battle this player's side has won.
+var win_screen := WinScreen.new()
 # Whether the last go was this player's too.
 var _was_mine := false
 var screen := CampaignScreen.new()
@@ -173,8 +179,12 @@ func _build_ui() -> void:
 	add_child(ui)
 	ui.add_child(hit_card)
 	_build_toolbar(ui)
+	ui.add_child(arrival_plate)
 	ui.add_child(turn_plate)
 	_build_top_bar(ui)
+	ui.add_child(win_screen)
+	win_screen.rematch_asked.connect(_on_fight_pressed)
+	win_screen.leave_asked.connect(_on_map_pressed)
 
 	screen.fight_requested.connect(_start_mission)
 	screen.online_requested.connect(func() -> void: lobby.open())
@@ -184,6 +194,7 @@ func _build_ui() -> void:
 	screen.visibility_changed.connect(func() -> void: board.visible = not screen.visible)
 	ui.add_child(screen)
 	ui.add_child(lobby)
+	ui.add_child(screen.story)
 	lobby.session_started.connect(_on_session_started)
 	screen.help_requested.connect(func() -> void: menu.open_help())
 	menu.guide.portraits = screen.portraits
@@ -367,6 +378,8 @@ func _place_button(ui: Node, rect: Rect2, action: Callable, primary := false) ->
 
 func _can_deploy(hex: Vector2i, id: String) -> bool:
 	if mission != null and (mission.obstacles.has(hex) or wave.any(func(entry: Dictionary) -> bool: return entry["hex"] == hex)):
+		return false
+	if skirmish != null and skirmish.obstacles.has(hex):
 		return false
 	if coop and not mission.can_start_at(hex, me, run.players):
 		return false
@@ -714,7 +727,7 @@ func _free_hex(wanted: Vector2i, id: String) -> Vector2i:
 	var best := wanted
 	var best_d := INF
 	for hex in terrain.cells:
-		if not terrain.in_zone(hex, my_seat) or occupied.has(hex) or not terrain.can_stand(hex, tags) or terrain.move_cost(hex, tags) > 1:
+		if not terrain.in_zone(hex, my_seat) or occupied.has(hex) or not _can_deploy(hex, id) or terrain.move_cost(hex, tags) > 1:
 			continue
 		var d := Hex.center(hex).distance_squared_to(Hex.center(wanted))
 		if d < best_d:
@@ -761,7 +774,9 @@ func _start_mission(p_run: Campaign) -> void:
 	dice.randomize()
 	_open_mission(dice.randi())
 	var held := run.saved_fight()
-	if not held.is_empty() and not _resume_fight(held):
+	if held.is_empty():
+		screen.story.introduce_boss(run)
+	elif not _resume_fight(held):
 		_open_mission(dice.randi())
 
 
@@ -1127,8 +1142,8 @@ func _show_options() -> void:
 		units[foe.index].hint = "%d%%" % game.hit_chance(f, foe, f.hex, shooting)
 	var reach := game.reachable(f).keys()
 	var useful := []
-	if mission != null and not f.acted:
-		useful = reach.filter(func(hex: Vector2i) -> bool: return mission.interaction(f, hex) != "")
+	if not f.acted:
+		useful = reach.filter(func(hex: Vector2i) -> bool: return game.interaction(f, hex) != "")
 	# What it could eat, near or far.
 	var meals := []
 	if f.value("devour") > 0 and f.hp < f.max_hp and not f.acted:
@@ -1285,12 +1300,12 @@ func _update_slots() -> void:
 	if not slots.visible:
 		return
 	var f := _slot_fighter()
-	var job := mission.interaction(f, f.hex) if mission != null and f != null and not f.acted else ""
+	var job := game.interaction(f, f.hex) if f != null and not f.acted else ""
 	if job != "":
 		_fill_slot(interact_button, job, "Uses its attacks", true, "", true)
 	else:
 		_fill_slot(interact_button, "Objective", "None here" if f != null else "", false,
-				"" if mission == null else Objective.get_type(mission.objective)["how"])
+				Objective.get_type(mission.objective)["how"] if mission != null else Skirmish.MODES[skirmish.mode]["how"] if skirmish != null else "")
 	_update_bomb_button(f)
 	_update_ability_button(f)
 	_update_attack_buttons(f)
@@ -1349,6 +1364,8 @@ func _on_bomb_pressed() -> void:
 
 # Play back what happened in the rules.
 func _play(events: Array) -> void:
+	# All that come at once are announced together, but not those who are there from the start.
+	var newcomers := events.filter(func(event: Dictionary) -> bool: return event["type"] == "arrived") if game.turn > 1 else []
 	for event in events:
 		if _leaving:
 			return
@@ -1402,16 +1419,20 @@ func _play(events: Array) -> void:
 				await _play_withdrawal(event)
 			"arrived":
 				_show_fighter(game.fighters[event["unit"]])
+				if not newcomers.is_empty():
+					arrival_plate.announce(newcomers.map(func(one: Dictionary) -> Fighter: return game.fighters[one["unit"]]))
+					newcomers = []
 				status_label.text = "Enemy reinforcements!"
 				Sound.play("alert")
 				await _wait(PAUSE)
 			"news":
 				status_label.text = event["text"]
 				Sound.play("alert")
-				mission_view.announce(event["text"], event["hex"])
-				mission_view.refresh(units)
+				if mission_view != null:
+					mission_view.announce(event["text"], event["hex"])
+					mission_view.refresh(units)
 				await _wait(PAUSE * 2.0)
-		if mission != null:
+		if mission_view != null:
 			mission_view.refresh(units)
 			_update_ui()
 
@@ -1709,7 +1730,8 @@ static func _are_players(message: Dictionary) -> bool:
 	var count: int = message["names"].size()
 	return count >= 1 and count <= Match.MAX_PLAYERS and message["names"].all(func(n: Variant) -> bool: return n is String) \
 			and message["teams"].size() == count and message["teams"].all(func(n: Variant) -> bool: return n is int and n >= 0 and n < Match.MAX_PLAYERS) \
-			and message["you"] >= 0 and message["you"] < count and message["budget"] >= HostGame.MIN_GOLD and message["budget"] <= HostGame.MAX_GOLD
+			and message["you"] >= 0 and message["you"] < count and message["budget"] >= HostGame.MIN_GOLD and message["budget"] <= HostGame.MAX_GOLD \
+			and Skirmish.MODES.has(message["mode"])
 
 
 # Gathering for a battle, or back there from one.
@@ -1727,11 +1749,13 @@ func _on_lobby(message: Dictionary) -> bool:
 # Choose an army on the host's map.
 func _on_setup(message: Dictionary) -> bool:
 	var names: Array = message["names"]
-	if not _are_players(message) or names.size() < 2 or message["teams"].min() == message["teams"].max():
+	if not _are_players(message) or names.size() < 2 or message["teams"].min() == message["teams"].max() \
+			or not Biome.TYPES.has(message["biome"]):
 		return false
 	# Coming back after a dropped connection: keep the army chosen so far.
 	var same_map: bool = online != null and phase in [Phase.PREP, Phase.WAITING] and terrain.to_bytes() == message["terrain"]
-	if not same_map and not terrain.load_bytes(message["terrain"], names.size(), true):
+	if not same_map and not terrain.load_bytes(message["terrain"], names.size(), true) \
+			or not Skirmish.is_setup(message["mode"], message["teams"], message["sites"], terrain):
 		return false
 	# Coming from the title. A returning guest keeps what is on the board.
 	if online == null:
@@ -1754,29 +1778,43 @@ func _on_setup(message: Dictionary) -> bool:
 		roster.clear()
 		wave.clear()
 		board.highlight([])
-		terrain.biome = Biome.DEFAULT
+		terrain.biome = message["biome"]
 		var seats := HostGame.seats(teams)
 		board.build(terrain, range(seats.size()).map(func(seat: int) -> int: return teams[seats.find(seat)]))
 		if terrain.players > 2:
 			board.view_from(terrain.home(my_seat))
+		_set_up_mode(message["mode"], message["sites"])
 		_sync_units()
 	var place := ("on the left" if my_seat == 0 else "on the right") if terrain.players == 2 else "at the bottom"
-	status_label.text = "You are %s, %s. Choose and place your dinos, then press Ready." % [Unit.SIDE_NAMES[my_side].to_lower(), place]
+	status_label.text = "You are %s, %s. %s Choose and place your dinos, then press Ready." % [Unit.SIDE_NAMES[my_side].to_lower(), place, Skirmish.MODES[skirmish.mode]["goal"]]
 	_update_ui()
 	return true
+
+
+# Start the rules of an online battle afresh, and show what it is about on the board.
+func _set_up_mode(mode: String, sites: Array) -> void:
+	skirmish = Skirmish.new(terrain, mode, teams, sites)
+	if mission_view != null:
+		mission_view.queue_free()
+		mission_view = null
+	if not sites.is_empty():
+		var view := SkirmishView.new()
+		view.show_mode(skirmish, board, my_side)
+		mission_view = view
 
 
 # All the armies are chosen, or a guest is coming back to a battle.
 func _on_start(message: Dictionary) -> bool:
 	var armies: Array = message["armies"]
-	if online == null or coop or armies.size() != teams.size():
+	if online == null or coop or skirmish == null or armies.size() != teams.size():
 		return false
 	var seats := HostGame.seats(teams)
 	for player in armies.size():
-		if Match.check_army(armies[player], seats[player], terrain, _budget) != "":
+		if Match.check_army(armies[player], seats[player], terrain, _budget, skirmish.obstacles) != "":
 			return false
 	_clear_units()
-	game = Match.new(terrain, 0, teams.max() + 1)
+	_set_up_mode(skirmish.mode, skirmish.sites)
+	game = skirmish
 	for player in armies.size():
 		for entry in armies[player]:
 			var f := Fighter.new(entry, teams[player])
@@ -1810,7 +1848,7 @@ func _begin_at(message: Dictionary) -> bool:
 	_was_mine = false
 	_acting = -1
 	_update_ui()
-	if mission != null:
+	if mission_view != null:
 		mission_view.refresh(units)
 	_take_turn()
 	return true
@@ -1866,6 +1904,7 @@ func _on_mission(message: Dictionary) -> bool:
 		return false
 	_clear_mission()
 	_open_mission(0)
+	screen.story.introduce_boss(run)
 	return true
 
 
@@ -1938,7 +1977,19 @@ func _on_over(message: Dictionary) -> bool:
 		var reasons := {"resign": "You resigned. ", "time": "You ran out of time. ", "left": "You were away too long. "}
 		status_label.text = "%s%s wins." % [reasons.get(message["reason"], ""), them]
 	_update_ui()
+	if message["winner"] == my_side:
+		_show_win(message["reason"])
 	return true
+
+
+func _show_win(reason: String) -> void:
+	var them := _others()
+	var about := "You won the battle." if teams.count(my_side) == 1 else "Your team won the battle."
+	if player_names.size() == 2:
+		about = {"resign": "%s resigned.", "time": "%s ran out of time.", "left": "%s didn't come back."}.get(reason, "You beat %s.") % them
+	var own := game.fighters.filter(func(f: Fighter) -> bool: return f.side == my_side)
+	var standing := own.filter(func(f: Fighter) -> bool: return f.alive()).size()
+	win_screen.open(my_side, about, "%d of your %d dinos %s still standing." % [standing, own.size(), "is" if standing == 1 else "are"], status_label.text)
 
 
 # Show some news wherever the player is looking.
@@ -2081,6 +2132,13 @@ func _process(delta: float) -> void:
 	rail.limit = _time_limit if online != null else 0
 	if turn_plate.visible and (phase != Phase.BATTLE or busy):
 		turn_plate.lift()
+	if arrival_plate.visible:
+		arrival_plate.place(turn_plate.visible)
+	if win_screen.visible:
+		if phase == Phase.OVER and online != null:
+			win_screen.refresh(status_label.text, not fight_button.disabled)
+		else:
+			win_screen.hide()
 
 
 func _wait(seconds: float) -> void:
@@ -2103,10 +2161,12 @@ func _end_mission() -> void:
 
 func _clear_mission() -> void:
 	_clear_units()
+	arrival_plate.dismiss()
 	board.highlight([])
 	if mission_view != null:
 		mission_view.queue_free()
 	mission_view = null
+	skirmish = null
 	mission = null
 	roster.clear()
 	wave.clear()
@@ -2135,7 +2195,9 @@ func _update_ui() -> void:
 		for side: int in teams:
 			sides[side] = Unit.SIDE_NAMES[side]
 		info_label.text = "%s vs %s" % player_names if player_names.size() == 2 else "Free for all" if sides.size() == teams.size() else " vs ".join(sides.values())
-		progress_label.text = "Gold %d" % gold if phase == Phase.PREP else ""
+		if skirmish != null and skirmish.mode != Skirmish.DEATHMATCH:
+			info_label.text = "%s, %s" % [Skirmish.MODES[skirmish.mode]["name"], info_label.text]
+		progress_label.text = "Gold %d" % gold if phase == Phase.PREP else skirmish.progress(my_side) if skirmish != null and phase == Phase.BATTLE else ""
 	progress_label.visible = progress_label.text != ""
 	turn_label.visible = phase == Phase.BATTLE
 	turn_label.text = "Turn %d of %d" % [game.turn, Match.MAX_TURNS if mission == null else mission.turn_limit] if phase == Phase.BATTLE else ""

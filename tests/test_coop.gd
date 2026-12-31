@@ -21,6 +21,7 @@ var relay := preload("res://tests/fake_relay.gd").new()
 
 
 func _initialize() -> void:
+	Story.record_path = "user://test_story.save"
 	for argument in OS.get_cmdline_user_args():
 		if argument.begins_with("--stops="):
 			stops = int(argument)

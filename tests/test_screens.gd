@@ -11,6 +11,7 @@ var old_save := PackedByteArray()
 
 
 func _initialize() -> void:
+	Story.record_path = "user://test_story.save"
 	if not OS.get_cmdline_user_args().is_empty():
 		folder = OS.get_cmdline_user_args()[0]
 	if FileAccess.file_exists(Campaign.SAVE):
@@ -30,6 +31,7 @@ func _run() -> void:
 	battle.screen._choose_world("gondra")
 	_expect(battle.screen._world == "gondra", "a world can be chosen")
 	battle.screen._start("battery")
+	battle.screen.story.dismiss()
 	var run := battle.screen.run
 	run.saves = false
 	await _shot("map")
@@ -126,6 +128,13 @@ func _run() -> void:
 			battle.screen._act({"type": "choose", "option": 1})
 			_expect(run.shop()["chosen"] == 1 and run.gold == 270, "a scene's choice is made")
 			await _shot("event_after")
+			# Every scene has a picture, and it is drawn behind the text.
+			for id: String in Mystery.EVENTS:
+				stop["event"] = id
+				stop["shops"][0]["chosen"] = -1
+				battle.screen._show_event()
+				_expect(battle.screen._page.find_children("*", "TextureRect", true, false).any(func(p: TextureRect) -> bool: return p.texture != null and p.texture.resource_path.ends_with("mystery_%s.webp" % id) and p.size == Vector2(1280, 720)), "%s has a picture" % id)
+				await _shot("event_%s" % id)
 		run.leave()
 	battle.screen.show_map()
 	await _shot("map_later")
@@ -189,6 +198,7 @@ func _run() -> void:
 	run.lost = true
 	battle.screen.show_result({})
 	await _shot("lost")
+	await _test_backdrops(run)
 	_test_online()
 
 	Campaign.erase_save()
@@ -253,13 +263,13 @@ func _test_online() -> void:
 	session.set_process(false)
 	var land := Terrain.new()
 	land.generate(4, 2, true)
-	var setup := {"type": "setup", "names": ["A", "B"], "teams": [0, 1], "you": 0, "terrain": land.to_bytes(), "budget": 400, "seconds": 60}
+	var setup := {"type": "setup", "names": ["A", "B"], "teams": [0, 1], "you": 0, "terrain": land.to_bytes(), "biome": "meadow", "mode": "deathmatch", "sites": [], "budget": 400, "seconds": 60}
 	_expect(battle._on_setup(setup) and battle.phase == Battle.Phase.PREP and not battle.screen.visible, "online opens for choosing")
 	battle._buy_dino("trex")
 	battle._fit_gear("laser")
 	_expect(battle.gold == 400 - Catalog.cost("trex") - Gear.spent("laser", 1) and battle.roster.size() == 1, "online armies are bought with the budget")
 	_expect(battle._on_setup(setup) and battle.roster.size() == 1, "reconnecting keeps the army")
-	var game := Match.new(land, 1)
+	var game := Skirmish.new(land)
 	var theirs := {"id": "raptor", "hex": land.cells.keys().filter(func(hex: Vector2i) -> bool: return land.in_zone(hex, 1) and land.is_open(hex))[0], "gear": {}}
 	game.add(Fighter.new(battle.roster[0], 0))
 	game.add(Fighter.new(theirs, 1))
@@ -276,6 +286,8 @@ func _expect(ok: bool, what: String) -> void:
 
 
 func _shot(shot_name: String) -> void:
+	# The story has a test of its own.
+	battle.screen.story.dismiss()
 	for i in 3:
 		await process_frame
 	if folder != "":
@@ -401,3 +413,62 @@ func _bones() -> void:
 	battle.phase = Battle.Phase.MAP
 	battle.screen.run = old
 	battle.screen.show_map()
+
+
+# Every biome has its pictures, and every dino fits on the page but one.
+func _test_backdrops(run: Campaign) -> void:
+	for biome: String in Biome.TYPES:
+		for ending in ["won", "lost"]:
+			_expect(ResourceLoader.exists("res://assets/story/back_%s_%s.webp" % [biome, ending]), "%s has a picture for %s" % [biome, ending])
+	run.lost = false
+	# The title picks any of them. Show each once.
+	var seen := {}
+	for i in 60:
+		battle.screen.show_title()
+		var path := _backdrop_path()
+		_expect(path.ends_with("_won.webp"), "the title has a country behind it")
+		if not seen.has(path):
+			seen[path] = true
+			await _shot("title_%d" % seen.size())
+			var plate: Control = battle.screen._page.find_children("*", "PanelContainer", true, false)[0]
+			_expect(plate.get_rect().end.y <= 690.0, "its plate fits: %s" % plate.get_rect())
+		if seen.size() == Biome.TYPES.size():
+			break
+	_expect(seen.size() > 1, "not always the same one")
+	battle.screen.run = run
+	run.roster.assign([Campaign.new_dino("trex")])
+	var all := Catalog.TYPES.keys()
+	for i in all.size():
+		run.continent = i % run.world.size()
+		run.roster[0] = Campaign.new_dino(all[i])
+		# Bare and in full gear, by turns: how far up each reaches hardly depends on it.
+		run.roster[0]["gear"] = {} if i % 2 == 0 else {"rockets": 3, "armour": 3, "shield": 3}
+		battle.screen.show_result({"victory": true, "gold": 60, "salvage": 0, "hatched": [], "wounded": [], "dead": [], "boss": false})
+		var pictures := battle.screen._page.find_children("*", "TextureRect", true, false)
+		_expect(pictures.any(func(p: TextureRect) -> bool: return p.texture.resource_path.ends_with("back_%s_won.webp" % run.land().get("biome", Biome.DEFAULT))), "a win shows where it was")
+		await _shot("star_%s" % all[i])
+		# See that nothing of the dino is above the page.
+		if folder != "":
+			var star: TextureRect = pictures.filter(func(p: TextureRect) -> bool: return p.texture is ViewportTexture)[0]
+			var image := star.texture.get_image()
+			var top: float = star.position.y + star.size.y * image.get_used_rect().position.y / image.get_height()
+			print("%s reaches up to %d" % [all[i], roundi(top)])
+			if all[i] == "brachio":
+				_expect(star.size == Vector2(1278, 923) and top < 0.0, "the brachio's head is cut off, on purpose")
+			else:
+				_expect(top >= 0.0, "all of the %s is on the page" % all[i])
+	run.continent = 1
+	run.lives = 1
+	battle.screen.show_result({"victory": false, "gold": 20, "salvage": 0, "hatched": [], "wounded": [["Raptor", 0]], "dead": [], "boss": false})
+	await _shot("defeat")
+	run.spoils.assign(Tech.TYPES.keys().slice(0, 3))
+	battle.screen._show_spoils({"gold": 120, "wounded": [["Raptor", 0], ["Ankylo", 0]], "dead": [["Triceratops", 0], ["Compy", 0]]})
+	await _shot("spoils_result")
+	run.spoils.clear()
+
+
+func _backdrop_path() -> String:
+	for picture: TextureRect in battle.screen._page.find_children("*", "TextureRect", true, false):
+		if picture.texture.resource_path.contains("/back_"):
+			return picture.texture.resource_path
+	return ""

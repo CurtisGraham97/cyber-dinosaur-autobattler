@@ -36,6 +36,8 @@ var _party := VBoxContainer.new()
 var _people := VBoxContainer.new()
 var _mode_row := HBoxContainer.new()
 var _mode_buttons: Array[Button] = []
+# One for each of Skirmish.MODES, in order.
+var _game_buttons: Array[Button] = []
 var _terms: Label
 var _start_button: Button
 
@@ -145,7 +147,7 @@ func _build_menu() -> void:
 func _build_room() -> void:
 	var parts := HBoxContainer.new()
 	parts.add_theme_constant_override("separation", 34)
-	Rig.plate(_room, Rect2(120, 130, 1040, 500), 30.0).add_child(parts)
+	Rig.plate(_room, Rect2(120, 100, 1040, 590), 30.0).add_child(parts)
 	var column := VBoxContainer.new()
 	column.custom_minimum_size.x = 440
 	column.size_flags_horizontal = SIZE_EXPAND_FILL
@@ -174,9 +176,23 @@ func _build_room() -> void:
 	_party.custom_minimum_size.x = 500
 	_party.add_theme_constant_override("separation", 12)
 	parts.add_child(_party)
-	Rig.heading(_party, "Players", 30)
+	Rig.heading(_party, "Game mode", 30)
+	var games := HBoxContainer.new()
+	games.add_theme_constant_override("separation", 6)
+	_party.add_child(games)
+	var kinds := ButtonGroup.new()
+	for id: String in Skirmish.MODES:
+		var pick := Rig.button(games, Skirmish.MODES[id]["name"], func() -> void: session.set_mode(id), false, false, 17)
+		pick.theme_type_variation = Rig.SEGMENT
+		pick.toggle_mode = true
+		pick.button_group = kinds
+		pick.size_flags_horizontal = SIZE_EXPAND_FILL
+		_game_buttons.append(pick)
 	_mode_row.add_theme_constant_override("separation", 8)
 	_party.add_child(_mode_row)
+	var title := Rig.heading(_mode_row, "Players", 30)
+	title.custom_minimum_size.x = 120
+	title.size_flags_vertical = SIZE_SHRINK_CENTER
 	var group := ButtonGroup.new()
 	for text: String in ["Free for all", "Teams"]:
 		var mode := Rig.button(_mode_row, text, func() -> void: session.set_ffa(text == "Free for all"), false, false, 20)
@@ -201,6 +217,9 @@ func show_party(now: Dictionary) -> void:
 	for i in 2:
 		_mode_buttons[i].set_pressed_no_signal(now["ffa"] == (i == 0))
 		_mode_buttons[i].disabled = not hosting and not _mode_buttons[i].button_pressed
+	for i in _game_buttons.size():
+		_game_buttons[i].set_pressed_no_signal(Skirmish.MODES.keys()[i] == now["mode"])
+		_game_buttons[i].disabled = not hosting and not _game_buttons[i].button_pressed
 	for row in _people.get_children():
 		row.queue_free()
 	for i in count:
@@ -226,7 +245,7 @@ func show_party(now: Dictionary) -> void:
 			pick.add_theme_color_override("font_color", Unit.side_color(k).lightened(0.3))
 			# It stays as it is until the host says so.
 			pick.toggled.connect(func(_on: bool) -> void: pick.set_pressed_no_signal(k == team))
-	_terms.text = "%s Each army gets up to %d gold and %d dinos. %s" % ["Everyone fights everyone." if now["ffa"] else "Team mates take turns to act.",
+	_terms.text = "%s %s Each army gets up to %d gold and %d dinos. %s" % [Skirmish.MODES[now["mode"]]["goal"], "Everyone fights everyone." if now["ffa"] else "Team mates take turns to act.",
 			now["budget"], Match.army_limit(maxi(count, 2)), "No time limit." if now["seconds"] == 0 else "%d seconds for each dino." % now["seconds"]]
 	_start_button.visible = hosting
 	var problem := session.start_problem() if hosting else "Waiting for the host to start the battle."

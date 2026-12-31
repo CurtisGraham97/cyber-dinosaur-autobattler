@@ -72,7 +72,7 @@ var winner := PLAYING
 # Returns 1 to 100. Online hosts set a roll that can't be predicted; if unset, _rng is used.
 var roller := Callable()
 
-# Hexes nobody can stand on or walk through. Always empty online.
+# Hexes nobody can stand on or walk through: a mission's or a game mode's props.
 var obstacles := {}
 
 # Which sides activate their dinos again while another still has some to activate. All of them,
@@ -533,8 +533,8 @@ func load_state(state: Dictionary) -> bool:
 
 
 # Why a list of {id, hex, gear}, perhaps with a name, isn't an army that may be fielded from one of the map's starting
-# places, or "" if it is.
-static func check_army(entries: Variant, seat: int, p_terrain: Terrain, budget: int) -> String:
+# places, or "" if it is. Nobody can start on a `blocked` hex.
+static func check_army(entries: Variant, seat: int, p_terrain: Terrain, budget: int, blocked := {}) -> String:
 	var most := army_limit(p_terrain.players)
 	if not entries is Array or entries.is_empty() or entries.size() > most:
 		return "An army needs 1 to %d dinos." % most
@@ -550,7 +550,7 @@ static func check_army(entries: Variant, seat: int, p_terrain: Terrain, budget: 
 		var gear: Variant = entry["gear"]
 		if not id is String or not Catalog.TYPES.has(id):
 			return "Unknown dino."
-		if not hex is Vector2i or not p_terrain.cells.has(hex) or not p_terrain.in_zone(hex, seat) or taken.has(hex) \
+		if not hex is Vector2i or not p_terrain.cells.has(hex) or not p_terrain.in_zone(hex, seat) or taken.has(hex) or blocked.has(hex) \
 				or not p_terrain.can_stand(hex, Catalog.tags(id)):
 			return "A dino is somewhere it can't deploy."
 		taken[hex] = true
@@ -565,6 +565,21 @@ static func check_army(entries: Variant, seat: int, p_terrain: Terrain, budget: 
 			return "A dino can only carry one weapon."
 		cost += Catalog.cost(id) + Gear.value(gear)
 	return "" if cost <= budget else "That army costs too much."
+
+
+# Where something dropped on a hex ends up: right there, or beside the lava if it fell in that, so
+# that any dino can get to it.
+func _out_of_lava(hex: Vector2i) -> Vector2i:
+	if terrain.cells[hex] != Terrain.LAVA:
+		return hex
+	var free := terrain.cells.keys().filter(func(n: Vector2i) -> bool: return terrain.can_stand(n, []) and not obstacles.has(n) and fighter_at(n) == null)
+	return free.reduce(func(best: Vector2i, n: Vector2i) -> Vector2i: return n if Hex.distance(n, hex) < Hex.distance(best, hex) else best)
+
+
+# What a dino could do from a hex for an objective, for the button; "" if nothing. Missions and
+# game modes have some.
+func interaction(_f: Fighter, _from: Vector2i) -> String:
+	return ""
 
 
 # Hexes a dino can move to, as hex -> movement cost.

@@ -163,6 +163,7 @@ func _arrive() -> void:
 		return
 	stage = "deploy"
 	_hexes = [null, null]
+	_terrain.biome = run.land().get("biome", Biome.DEFAULT)
 	_terrain.generate(run.stop()["seed"] % 10000)
 	game = Mission.new(_terrain, 0, run.stop()["objective"])
 	game.roller = HostGame.fair_roll

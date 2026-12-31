@@ -109,7 +109,10 @@ func _go_to(run: Campaign, kind: String) -> void:
 func _test_scenes() -> void:
 	for id in Mystery.EVENTS:
 		var scene: Dictionary = Mystery.EVENTS[id]
-		_expect(Catalog.TYPES.has(scene["star"]), "%s has a picture" % id)
+		_expect(ResourceLoader.exists("res://assets/story/mystery_%s.webp" % id), "%s has a picture" % id)
+		var lines: Dictionary = Mystery.WORLD_LINES.get(id, {})
+		_expect(WorldAtlas.WORLDS.keys().all(func(world: String) -> bool: return lines.get(world, "") != ""), "%s has a line for every world" % id)
+		_expect(not (str(scene) + lines.get("ossara", "")).contains("Mother"), "%s doesn't give Mother away" % id)
 		# With no gold, one dino, nothing fitted and everything owned, there is still a way on.
 		var poor := _at_scene(id, 0)
 		poor.gold = 0
