@@ -6,7 +6,8 @@ extends RefCounted
 # takes the place of both attacks, except that a pounce is only its melee attack and a spit
 # only its ranged one. When every dino has been activated a new
 # turn starts, and the next side goes first. A side that `cycles` doesn't wait for that: once
-# all of its dinos have been activated they start again, for as long as the other side has some left.
+# all of its dinos have been activated they start again, for as long as any other side has some
+# that haven't been. So a small army gets as many goes as a big one.
 #
 # There can be up to six sides, each against all the others. A side can be several players, who
 # each command the dinos they own: they activate one each in turn, for as long as they have any.
@@ -20,6 +21,8 @@ extends RefCounted
 #   {"type": "pounce" | "spit", "unit": int, "target": int}
 #   {"type": "end", "unit": int}
 # `apply` returns what happened as a list of events for the view to play back.
+#
+# In campaigns a dino can have `perks`: the army upgrades with rules of their own; see Tech.
 
 const MAX_TURNS := 20
 const PLAYING := -1
@@ -69,15 +72,15 @@ var roller := Callable()
 # Hexes nobody can stand on or walk through. Always empty online.
 var obstacles := {}
 
-# Which sides activate their dinos again while the other still has some to activate. Only for
-# battles between two.
-var cycles := [false, false]
+# Which sides activate their dinos again while another still has some to activate. All of them,
+# except in missions.
+var cycles := []
 
 var _first_side := 0
 # The player of each side who acted last.
 var _last := [-1, -1]
-# The side that has started again this turn, or -1.
-var _lapped := -1
+# Which sides have started again this turn.
+var _lapped := []
 var _rng := RandomNumberGenerator.new()
 
 
@@ -87,6 +90,10 @@ func _init(p_terrain: Terrain, dice_seed: int, p_sides := 2) -> void:
 	sides = p_sides
 	_last.resize(sides)
 	_last.fill(-1)
+	cycles.resize(sides)
+	cycles.fill(true)
+	_lapped.resize(sides)
+	_lapped.fill(false)
 
 
 # The most dinos each of a number of players can field.
@@ -147,7 +154,7 @@ func order() -> Array:
 	copy.cycles = cycles
 	copy._first_side = _first_side
 	copy._last = _last.duplicate()
-	copy._lapped = _lapped
+	copy._lapped = _lapped.duplicate()
 	var out := [[side, player]]
 	var events: Array[Dictionary] = []
 	for i in fighters.size() * 3:
@@ -253,10 +260,9 @@ func apply(command: Dictionary, p_side: int) -> Array[Dictionary]:
 	_begin(f)
 	match command["type"]:
 		"move":
-			var cost: int = reachable(f)[command["hex"]]
-			events.append({"type": "moved", "unit": f.index, "path": path_to(f, command["hex"])})
-			f.hex = command["hex"]
-			f.used += cost
+			var path := path_to(f, command["hex"])
+			f.used += reachable(f)[command["hex"]]
+			_walk(f, path, events)
 		"attack":
 			var ranged: bool = command.get("ranged", false)
 			f.shot = f.shot or ranged
@@ -285,16 +291,105 @@ func apply(command: Dictionary, p_side: int) -> Array[Dictionary]:
 			_spit(f, fighters[command["target"]], events)
 		"end":
 			_finish(f, events)
+	_explode(events)
 	if active != -1:
 		_settle(f, events)
 	return events
 
 
-# A dino bristles until it is next activated.
+# A dino bristles, keeps watch and is hard to hit after a hit and run until it is next activated.
 func _begin(f: Fighter) -> void:
 	if active == -1:
 		f.bristling = false
+		f.watching = false
+		f.elusive = false
 	active = f.index
+
+
+# Go along a path. An enemy keeping watch can shoot at any step of it.
+func _walk(f: Fighter, path: Array[Vector2i], events: Array[Dictionary]) -> void:
+	var leg: Array[Vector2i] = [path[0]]
+	for hex: Vector2i in path.slice(1):
+		f.hex = hex
+		leg.append(hex)
+		for w in _watchers(f):
+			if leg.size() > 1:
+				events.append({"type": "moved", "unit": f.index, "path": leg})
+				leg = [hex]
+			_fire_on(w, f, events)
+			if not f.alive():
+				return
+	if leg.size() > 1:
+		events.append({"type": "moved", "unit": f.index, "path": leg})
+	if "trample" in f.perks:
+		_trample(f, path, events)
+	if "earthshaker" in f.perks:
+		var shaken := foes(f.side).filter(func(o: Fighter) -> bool: return Hex.distance(o.hex, f.hex) == 1 and not o.slowed)
+		for o in shaken:
+			o.slowed = true
+		if not shaken.is_empty():
+			events.append({"type": "shaken", "unit": f.index, "caught": _indexes(shaken)})
+
+
+# Enemies on overwatch that a dino has just moved into view of.
+func _watchers(f: Fighter) -> Array[Fighter]:
+	return foes(f.side).filter(func(o: Fighter) -> bool:
+		return o.watching and Hex.distance(o.hex, f.hex) > 0 and can_hit(o, f, o.hex, true))
+
+
+func _fire_on(w: Fighter, f: Fighter, events: Array[Dictionary]) -> void:
+	w.watching = false
+	events.append({"type": "alert", "unit": w.index})
+	_attack(w, f, true, events)
+
+
+# Hurt the small enemies a titan has just walked over, each once a turn.
+func _trample(f: Fighter, path: Array[Vector2i], events: Array[Dictionary]) -> void:
+	var under := foes(f.side).filter(func(o: Fighter) -> bool: return o.hex in path and _is_underfoot(f, o) and not o.trampled)
+	if under.is_empty():
+		return
+	for o in under:
+		o.trampled = true
+	var hits := _hurt(under, f.damage(false) * Tech.NUMBERS["trample"], BOMB_LAYERS)
+	events.append({"type": "trampled", "unit": f.index, "hits": hits})
+	_after_kills(f, hits, events)
+
+
+# Whether one dino can walk straight through another.
+func _is_underfoot(f: Fighter, o: Fighter) -> bool:
+	return "trample" in f.perks and o.side != f.side and "small" in o.tags
+
+
+# Overclocked dinos blow up when they die, which can set off others. Nothing is left of them.
+func _explode(events: Array[Dictionary]) -> void:
+	while true:
+		var gone := fighters.filter(func(o: Fighter) -> bool: return not o.alive() and not o.eaten and "overclock" in o.perks)
+		if gone.is_empty():
+			return
+		var f: Fighter = gone[0]
+		f.eaten = true
+		var beside := fighters.filter(func(o: Fighter) -> bool: return o.alive() and Hex.distance(o.hex, f.hex) <= 1)
+		events.append({"type": "burst", "unit": f.index, "hits": _hurt(beside, Tech.NUMBERS["burst"], BOMB_LAYERS)})
+
+
+# What upgrades make of the enemies an action killed, given who it hurt as [index, damage, killed].
+func _after_kills(f: Fighter, hits: Array, events: Array[Dictionary]) -> void:
+	var killed := hits.filter(func(hit: Array) -> bool: return hit[2] and fighters[hit[0]].side != f.side)
+	if killed.is_empty():
+		return
+	if "blood_scent" in f.perks and active == f.index:
+		f.extra += Tech.NUMBERS["scent"]
+	if "apex" in f.perks:
+		var near := foes(f.side).filter(func(o: Fighter) -> bool: return killed.any(func(hit: Array) -> bool:
+			return Hex.distance(o.hex, fighters[hit[0]].hex) <= Tech.NUMBERS["apex_reach"]))
+		for o in near:
+			o.scared = true
+		if not near.is_empty():
+			events.append({"type": "cowed", "unit": f.index, "caught": _indexes(near)})
+
+
+static func _indexes(group: Array) -> Array:
+	return group.map(func(o: Fighter) -> int: return o.index)
 
 
 # End the activation if there is nothing left to do in it.
@@ -354,15 +449,16 @@ func timeout_command() -> Dictionary:
 # Everything that changes during a battle, except the dice.
 func to_state() -> Dictionary:
 	return {"side": side, "player": player, "last": _last.duplicate(), "turn": turn, "active": active, "winner": winner,
-			"first_side": _first_side, "lapped": _lapped, "fighters": fighters.map(func(f: Fighter) -> Array:
+			"first_side": _first_side, "lapped": _lapped.duplicate(), "fighters": fighters.map(func(f: Fighter) -> Array:
 				return [f.hex, f.hp, f.shield, f.armour, f.used, f.ready, f.stunned, f.charging, f.armed, f.shot, f.struck, f.bristling,
-						f.slowed, f.blinded, f.rest, f.eaten, f.owner])}
+						f.slowed, f.blinded, f.rest, f.eaten, f.owner, f.extra, f.hounded, f.elusive, f.plates, f.trampled, f.scared,
+						f.watching, f.marked])}
 
 
 # Returns false, changing nothing, if the state isn't valid. It may come from another computer.
 func load_state(state: Dictionary) -> bool:
 	var limits := {"side": [0, sides - 1], "player": [-1, MAX_PLAYERS - 1], "turn": [1, MAX_TURNS], "active": [-1, fighters.size() - 1],
-			"winner": [DRAW, sides - 1], "first_side": [0, sides - 1], "lapped": [-1, 1]}
+			"winner": [DRAW, sides - 1], "first_side": [0, sides - 1]}
 	for key in limits:
 		var value: Variant = state.get(key)
 		if not value is int or value < limits[key][0] or value > limits[key][1]:
@@ -370,12 +466,15 @@ func load_state(state: Dictionary) -> bool:
 	var last: Variant = state.get("last")
 	if not last is Array or last.size() != sides or not last.all(func(n: Variant) -> bool: return n is int and n >= -1 and n < MAX_PLAYERS):
 		return false
+	var lapped: Variant = state.get("lapped")
+	if not lapped is Array or lapped.size() != sides or not lapped.all(func(b: Variant) -> bool: return b is bool):
+		return false
 	var rows: Variant = state.get("fighters")
 	if not rows is Array or rows.size() != fighters.size():
 		return false
 	for i in rows.size():
 		var row: Variant = rows[i]
-		if not row is Array or row.size() != 17 or not row[0] is Vector2i or not terrain.cells.has(row[0]):
+		if not row is Array or row.size() != 25 or not row[0] is Vector2i or not terrain.cells.has(row[0]):
 			return false
 		var most := [fighters[i].max_hp, fighters[i].max_shield, fighters[i].max_armour]
 		for k in 3:
@@ -384,10 +483,10 @@ func load_state(state: Dictionary) -> bool:
 				return false
 		if not row[4] is int or row[4] < 0 or row[4] > MAX_USED:
 			return false
-		for k in [5, 6, 7, 8, 9, 10, 11, 12, 15]:
+		for k in [5, 6, 7, 8, 9, 10, 11, 12, 15, 19, 20, 21, 22, 23, 24]:
 			if not row[k] is bool:
 				return false
-		var most_of := {13: [0, 100], 14: [0, Ability.REST], 16: [Fighter.ANYONE, MAX_PLAYERS - 1]}
+		var most_of := {13: [0, 100], 14: [0, Ability.REST], 16: [Fighter.ANYONE, MAX_PLAYERS - 1], 17: [0, MAX_USED], 18: [0, MAX_USED]}
 		for k in most_of:
 			if not row[k] is int or row[k] < most_of[k][0] or row[k] > most_of[k][1]:
 				return false
@@ -399,7 +498,7 @@ func load_state(state: Dictionary) -> bool:
 	active = state["active"]
 	winner = state["winner"]
 	_first_side = state["first_side"]
-	_lapped = state["lapped"]
+	_lapped = lapped.duplicate()
 	for i in rows.size():
 		var f := fighters[i]
 		f.hex = rows[i][0]
@@ -419,6 +518,14 @@ func load_state(state: Dictionary) -> bool:
 		f.rest = rows[i][14]
 		f.eaten = rows[i][15]
 		f.owner = rows[i][16]
+		f.extra = rows[i][17]
+		f.hounded = rows[i][18]
+		f.elusive = rows[i][19]
+		f.plates = rows[i][20]
+		f.trampled = rows[i][21]
+		f.scared = rows[i][22]
+		f.watching = rows[i][23]
+		f.marked = rows[i][24]
 	return true
 
 
@@ -475,7 +582,7 @@ func path_to(f: Fighter, hex: Vector2i) -> Array[Vector2i]:
 
 # How much further a dino can move in this activation.
 func move_points(f: Fighter) -> int:
-	return maxi(f.move_total() - f.used, 0)
+	return maxi(f.move_total() + f.extra - f.used, 0)
 
 
 # The best hex to move to when nothing can be attacked this activation: as far as it can
@@ -683,9 +790,41 @@ func thorns(f: Fighter, target: Fighter, ranged: bool, hit: bool) -> float:
 	return most
 
 
-# The share of an attack's damage that its target feels, for all reasons.
-func felt_share(f: Fighter, target: Fighter, ranged: bool) -> float:
-	return edge_share(f, target, ranged) * bristle_share(f, target, ranged)
+# The share of an attack's damage that its target feels, for all reasons to do with the two of
+# them. The attack is from where the dino is, unless another hex is given.
+func felt_share(f: Fighter, target: Fighter, ranged: bool, from := NOWHERE) -> float:
+	var share := edge_share(f, target, ranged) * bristle_share(f, target, ranged)
+	for boost in boosts(f, target, ranged, from):
+		share *= 1.0 + boost[1] / 100.0
+	return share
+
+
+# What the attacker's upgrades add to an attack's damage, as [name, percentage] pairs.
+func boosts(f: Fighter, target: Fighter, ranged: bool, from := NOWHERE) -> Array:
+	var out := []
+	if "high_ground" in f.perks and ranged and terrain.range_bonus(f.hex if from == NOWHERE else from, target.hex) > 0:
+		out.append([Tech.TYPES["high_ground"]["name"], Tech.NUMBERS["high_ground"]])
+	if "frenzy" in f.perks and target.hounded > 0:
+		out.append([Tech.TYPES["frenzy"]["name"], Tech.NUMBERS["frenzy"] * target.hounded])
+	return out
+
+
+# The share of any damage that a dino's own upgrades let through.
+func shrug_share(o: Fighter) -> float:
+	return Tech.NUMBERS["reactive"] if o.plates else 1.0
+
+
+# Those who share the damage a dino takes: others in a shield line right beside it.
+func line_of(o: Fighter) -> Array[Fighter]:
+	if not "shield_line" in o.perks:
+		return []
+	return living(o.side).filter(func(mate: Fighter) -> bool: return mate != o and "shield_line" in mate.perks and Hex.distance(mate.hex, o.hex) == 1)
+
+
+# Whether a plated dino's roar takes an enemy's mind off who it is attacking from a hex.
+func _is_challenged(f: Fighter, target: Fighter, from: Vector2i) -> bool:
+	var roars := func(o: Fighter) -> bool: return "roar" in o.perks and Hex.distance(o.hex, from) == 1
+	return not roars.call(target) and foes(f.side).any(roars)
 
 
 # The most of an ability that anyone in a group next to a hex has, other than one.
@@ -706,6 +845,7 @@ func _sing(f: Fighter, events: Array[Dictionary]) -> void:
 			o.stunned = false
 			o.slowed = false
 			o.blinded = 0
+			o.scared = false
 	events.append({"type": "healed", "unit": f.index, "healed": healed})
 
 
@@ -721,6 +861,10 @@ func _pounce(f: Fighter, target: Fighter, events: Array[Dictionary]) -> void:
 	var landing := pounce_hex(f, target, f.hex)
 	events.append({"type": "pounced", "unit": f.index, "path": [f.hex, landing]})
 	f.hex = landing
+	for w in _watchers(f):
+		_fire_on(w, f, events)
+		if not f.alive():
+			return
 	_attack(f, target, false, events)
 
 
@@ -758,6 +902,14 @@ func hit_factors(f: Fighter, target: Fighter, from: Vector2i, ranged := false) -
 	factors.append(["Blinded", -f.blinded])
 	factors.append(["Underfoot", -_beside(from, foes(f.side), "distract", null)])
 	factors.append(["Shield wall", -_beside(target.hex, living(target.side), "guard", target)])
+	if _is_challenged(f, target, from):
+		factors.append(["Challenge roar", -Tech.NUMBERS["roar"]])
+	if target.elusive:
+		factors.append(["Hit and run", -Tech.NUMBERS["elusive"]])
+	if f.scared:
+		factors.append(["Frightened", -Tech.NUMBERS["apex"]])
+	if target.marked and not ranged and "marked" in f.perks:
+		factors.append(["Marked", Tech.NUMBERS["marked"]])
 	return factors.filter(func(factor: Array) -> bool: return factor[1] != 0)
 
 
@@ -781,9 +933,15 @@ func _attack(f: Fighter, target: Fighter, ranged: bool, events: Array[Dictionary
 	var event := {"type": "attacked", "unit": f.index, "target": target.index, "ranged": ranged, "chance": chance,
 			"roll": roll, "hit": roll <= chance, "damage": 0.0, "stunned": false, "killed": false, "splash": [],
 			"missed": [], "reflected": 0.0, "fell": false}
+	if not ranged and "marked" in f.perks:
+		for o in others + [target]:
+			o.marked = false
 	if event["hit"]:
-		event["damage"] = target.take_damage(power * felt_share(f, target, ranged), vs)
-		event["killed"] = not target.alive()
+		_land(event, _harm(target, power * felt_share(f, target, ranged), vs))
+		if "frenzy" in f.perks:
+			target.hounded += 1
+		if "marked" in f.perks and ranged:
+			target.marked = target.alive()
 		if f.charging and not ranged:
 			f.charging = false
 			event["stunned"] = target.alive()
@@ -793,12 +951,14 @@ func _attack(f: Fighter, target: Fighter, ranged: bool, events: Array[Dictionary
 			else:
 				target.stunned = true
 		if ranged and f.splash > 0.0:
-			event["splash"] = _hurt(in_blast(f, target.hex).filter(func(o: Fighter) -> bool: return o != target), power * f.splash, vs)
+			_land(event, _hurt(in_blast(f, target.hex).filter(func(o: Fighter) -> bool: return o != target), power * f.splash, vs))
 	for i in others.size():
 		if roll <= chances[i]:
-			event["splash"] += _hurt([others[i]] as Array[Fighter], power * felt_share(f, others[i], false), vs)
+			_land(event, _hurt([others[i]], power * felt_share(f, others[i], false), vs))
 		else:
 			event["missed"].append(others[i].index)
+	# A line can share out enough of the rest to finish it.
+	event["stunned"] = event["stunned"] and target.alive()
 	if f.value("slow") > 0 and not ranged and Hex.distance(f.hex, target.hex) == 1:
 		for o in others + [target]:
 			o.slowed = o.slowed or (o.alive() and roll <= (chance if o == target else chances[others.find(o)]))
@@ -809,6 +969,17 @@ func _attack(f: Fighter, target: Fighter, ranged: bool, events: Array[Dictionary
 		event["reflected"] = f.take_damage(power * back, BOMB_LAYERS)
 		event["fell"] = not f.alive()
 	events.append(event)
+	_after_kills(f, [[target.index, 0.0, event["killed"]]] + event["splash"], events)
+
+
+# Add who was hurt to what an attack did, the target apart from the rest.
+func _land(event: Dictionary, hits: Array) -> void:
+	for hit in hits:
+		if hit[0] == event["target"]:
+			event["damage"] += hit[1]
+			event["killed"] = event["killed"] or hit[2]
+		else:
+			_tally(event["splash"], [hit])
 
 
 # Set off a dino's bomb. There is no roll.
@@ -821,15 +992,39 @@ func _bomb(f: Fighter, events: Array[Dictionary]) -> void:
 		f.armour = 0.0
 		f.eaten = true
 	events.append({"type": "bombed", "unit": f.index, "hits": hits, "lost": not f.alive()})
+	_after_kills(f, hits, events)
 
 
-# Damage several dinos. Returns [index, damage, killed] for each.
-func _hurt(caught: Array[Fighter], amount: float, vs: Dictionary) -> Array:
+# Damage several dinos. Returns [index, damage, killed] for each that was hurt.
+func _hurt(caught: Array, amount: float, vs: Dictionary) -> Array:
 	var hits := []
-	for o in caught:
-		var lost := o.take_damage(amount, vs)
-		hits.append([o.index, lost, not o.alive()])
+	for o: Fighter in caught:
+		# Sharing an earlier one's damage may have killed it.
+		if o.alive():
+			_tally(hits, _harm(o, amount, vs))
 	return hits
+
+
+# Damage one dino, less what its upgrades do about it. Returns [index, damage, killed] for it and
+# for any that shared the damage.
+func _harm(o: Fighter, amount: float, vs: Dictionary) -> Array:
+	amount *= shrug_share(o)
+	o.plates = false
+	var together := [o] + line_of(o)
+	return together.map(func(each: Fighter) -> Array:
+		var lost := each.take_damage(amount / together.size(), vs)
+		return [each.index, lost, not each.alive()])
+
+
+# Add some hits to a list of them, with one entry for each dino.
+func _tally(hits: Array, more: Array) -> void:
+	for hit in more:
+		var before := hits.filter(func(one: Array) -> bool: return one[0] == hit[0])
+		if before.is_empty():
+			hits.append(hit)
+		else:
+			before[0][1] += hit[1]
+			before[0][2] = before[0][2] or hit[2]
 
 
 # Whether there is anything a dino could still do from where it is.
@@ -849,6 +1044,10 @@ func _result() -> int:
 
 
 func _finish(f: Fighter, events: Array[Dictionary]) -> void:
+	f.watching = "overwatch" in f.perks and f.shot_range > 0 and not f.shot
+	f.elusive = "hit_and_run" in f.perks and f.acted and not foes(f.side).any(func(o: Fighter) -> bool: return Hex.distance(o.hex, f.hex) == 1)
+	f.scared = false
+	f.extra = 0
 	f.ready = false
 	f.used = 0
 	f.shot = false
@@ -866,18 +1065,19 @@ func _finish(f: Fighter, events: Array[Dictionary]) -> void:
 
 # Work out who is next.
 func _go_on(events: Array[Dictionary]) -> void:
-	var next := _next_side(side + 1)
-	# Once a side has been round again, the turn lasts until the other has been round once.
-	if next == -1 or _lapped != -1 and not _has_ready(1 - _lapped):
+	# The turn lasts until every side has been round once.
+	if not range(sides).any(func(i: int) -> bool: return _has_ready(i) and not _lapped[i]):
 		_new_turn(events)
 		return
-	if next == side and sides == 2 and cycles[1 - side]:
-		_lapped = 1 - side
-		_refresh(_lapped)
-		# They may all be stunned.
-		if _has_ready(_lapped):
-			next = _lapped
-	_hand_to(next)
+	for k in range(1, sides + 1):
+		var i := (side + k) % sides
+		if cycles[i] and not _has_ready(i) and not living(i).is_empty():
+			_lapped[i] = true
+			_refresh(i)
+		# They may all have been stunned.
+		if _has_ready(i):
+			_hand_to(i)
+			return
 
 
 # The first side from one on, going round, with a dino to activate; or -1.
@@ -919,18 +1119,21 @@ func _new_turn(events: Array[Dictionary]) -> void:
 		events.append({"type": "over", "winner": winner})
 		return
 	turn += 1
+	for f in fighters:
+		f.hounded = 0
+		f.trampled = false
 	if turn > 1:
 		_first_side = (_first_side + 1) % sides
 		while living(_first_side).is_empty():
 			_first_side = (_first_side + 1) % sides
 	# A side part-way round again carries on from there, and the sides keep taking turns.
-	if _lapped != -1 and _has_ready(_lapped):
-		_first_side = 1 - side
-		_refresh(1 - _lapped)
-	else:
-		for i in sides:
+	var part_way := range(sides).filter(func(i: int) -> bool: return _lapped[i] and _has_ready(i))
+	if not part_way.is_empty():
+		_first_side = (side + 1) % sides
+	for i in sides:
+		if not i in part_way:
 			_refresh(i)
-	_lapped = -1
+	_lapped.fill(false)
 	var next := _next_side(_first_side)
 	if next != -1:
 		_hand_to(next)
@@ -947,12 +1150,13 @@ func _has_ready(p_side: int) -> bool:
 
 
 # Spread out from a dino, cheapest hexes first. Returns {costs, came_from}. Other dinos
-# block the way when `blocked` is set, except for flyers.
+# block the way when `blocked` is set, except for flyers, a pack dino on a hit and run, and those a
+# titan can trample.
 func _explore(f: Fighter, budget: int, blocked: bool) -> Dictionary:
 	var walls := obstacles.duplicate() if blocked else {}
-	if blocked and not "flying" in f.tags:
+	if blocked and not "flying" in f.tags and not ("hit_and_run" in f.perks and f.acted):
 		for o in fighters:
-			if o.alive() and o != f:
+			if o.alive() and o != f and not _is_underfoot(f, o):
 				walls[o.hex] = true
 	var costs := {f.hex: 0}
 	var came_from := {}

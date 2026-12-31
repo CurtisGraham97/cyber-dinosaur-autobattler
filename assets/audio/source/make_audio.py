@@ -136,6 +136,60 @@ def tune(notes, step, sec, bright=6):
     return fade(out, release=0.15)
 
 
+def lance():
+    """The plasma lance: 0.8 s of charging, then a beam of 0.5 s. See SHOTS in effects.gd."""
+    own = np.random.default_rng(21)
+    hiss = lambda sec: own.standard_normal(int(sec * SR))
+    # A whine that climbs three octaves, throbbing faster and faster.
+    t = t_of(0.8)
+    up = t / 0.8
+    f = 95 * 2 ** (3.3 * up ** 1.3)
+    whine = sum(np.sin(k * sweep(f * d)) / k ** 1.2 for k in range(1, 6) for d in (0.994, 1.006))
+    throb = 0.6 + 0.4 * np.sin(sweep(9 + 42 * up ** 2))
+    air = band(hiss(0.8), 1500, 9000) * up ** 3
+    charge = norm(whine * throb * (0.25 + up ** 1.3)) + 0.5 * air / 3
+    charge = 0.95 * fade(charge, 0.02, 0.035)
+    # Then a crack and a deep kick, and a wide, buzzing beam that sags as it dies.
+    t = t_of(1.3)
+    burn = np.minimum(t / 0.004, 1) * np.where(t < 0.34, 1.0, np.exp(-(t - 0.34) * 9))
+    sag = 1 - 0.35 * np.clip((t - 0.3) / 0.6, 0, 1)
+    beam = sum(np.sin(k * sweep(p * d * sag) + own.uniform(0, 6.28)) / k ** 0.9
+               for p in (82.4, 164.8, 247.2) for d in (0.991, 1.0, 1.009) for k in range(1, 9))
+    beam = np.tanh(2.2 * norm(beam)) * (0.8 + 0.2 * np.sin(2 * np.pi * 61 * t))
+    sizzle = band(hiss(1.3), 2500, 11000) / 3
+    crack = band(hiss(1.3), 500, 9000) / 3 * np.exp(-t * 38)
+    scream = np.sin(sweep(700 + 3600 * np.exp(-t * 13)) + 1.8 * np.sin(2 * np.pi * 140 * t)) * np.exp(-t * 8)
+    kick = np.sin(sweep(38 + 130 * np.exp(-t * 20))) * np.exp(-t * 6)
+    shot = np.tanh(1.3 * (0.6 * beam * burn + 0.35 * sizzle * burn + 0.9 * crack + 0.4 * scream + 1.0 * kick))
+    return 0.95 * norm(add(np.concatenate([charge, np.zeros(1)]), fade(shot, 0.001, 0.25), 0.8))
+
+
+def force_field():
+    """A blow against a shield: a thump, a zap, and the whole bubble humming and glittering."""
+    own = np.random.default_rng(22)
+    sec = 1.1
+    t = t_of(sec)
+    kick = np.sin(sweep(46 + 170 * np.exp(-t * 26))) * np.exp(-t * 9)
+    zap = np.tanh(2.5 * np.sin(sweep(260 + 3400 * np.exp(-t * 24)) + 2.2 * np.sin(2 * np.pi * 73 * t) * np.exp(-t * 7))) * np.exp(-t * 15)
+    # The hum starts harsh and clears, and its wobble slows down.
+    hum = np.sin(sweep(147 + 40 * np.exp(-t * 12)) + 5.5 * np.exp(-t * 6) * np.sin(sweep(295 + 80 * np.exp(-t * 12))))
+    hum *= np.exp(-t * 3.0) * (0.62 + 0.38 * np.sin(sweep(24 - 15 * t / sec)))
+    # Glassy notes in pairs a little apart, so they shimmer.
+    glass = sum(np.sin(2 * np.pi * f * d * t + own.uniform(0, 6.28)) * np.exp(-t * (4 + i)) / (1 + 0.5 * i)
+                for i, f in enumerate([1175, 1760, 2637, 3520, 4699]) for d in (0.996, 1.004)) * np.minimum(t / 0.012, 1)
+    sparks = np.zeros(len(t))
+    for _ in range(34):
+        at = 0.6 * own.random() ** 2
+        spark = band(own.standard_normal(int(0.02 * SR)), 2500, 11000) * np.exp(-t_of(0.02) * 260)
+        sparks = add(sparks, spark, at, (1 - at) * own.uniform(0.3, 1))
+    x = 1.0 * kick + 0.5 * zap + 0.8 * hum + 0.26 * glass + 0.16 * sparks
+    # A sweeping copy just behind it, for the swirl.
+    late = (3.2 + 2.6 * np.cos(2 * np.pi * 1.1 * t)) * 0.001 * SR
+    x = x + 0.6 * np.interp(np.arange(len(x)) - late, np.arange(len(x)), x, left=0)
+    x = add(x, x[:int(0.8 * SR)] * np.linspace(1, 0, int(0.8 * SR)), 0.11, 0.2)[:len(t)]
+    return 0.9 * norm(np.tanh(1.5 * norm(fade(x, 0.001, 0.3))))
+
+
 def effects():
     s = {}
     t = t_of(0.07)
@@ -158,17 +212,14 @@ def effects():
         shot = band(noise(0.09), 300, 7000) * np.exp(-t_of(0.09) * 60) + thump(320, 110, 0.09, 45)
         x = add(x, shot, i * 0.055, 0.8 + 0.2 * rng.random())
     s["shredder"] = fade(norm(np.tanh(1.5 * norm(x))))
-    t = t_of(0.7)
-    x = np.sin(sweep(180 + 260 * np.exp(-t * 6)) + 3 * np.sin(2 * np.pi * 47 * t)) * np.minimum(t / 0.03, 1) * np.exp(-t * 5)
-    s["plasma"] = fade(norm(x + 0.25 * band(noise(0.7), 1200, 6000) * np.exp(-t * 7) * (0.5 + 0.5 * np.sin(2 * np.pi * 47 * t))))
+    s["plasma"] = lance()
     t = t_of(0.55)
     bubbles = sum(np.exp(-((t - p) / 0.012) ** 2) * np.sin(2 * np.pi * f * t) for p, f in zip(rng.uniform(0.15, 0.5, 12), rng.uniform(500, 1500, 12)))
     s["spit"] = fade(norm(band(noise(0.55), 900, 6000) * (np.exp(-((t - 0.07) / 0.05) ** 2) + 0.35 * np.exp(-((t - 0.32) / 0.13) ** 2)) + 0.5 * bubbles))
     t = t_of(0.5)
     s["whip"] = fade(norm(band(noise(0.5), 300, 1600) * np.exp(-((t - 0.13) / 0.07) ** 2) + 1.4 * band(noise(0.5), 900, 8000) * np.exp(-np.maximum(t - 0.2, 0) * 60) * (t > 0.2)))
 
-    t = t_of(0.5)
-    s["hit_shield"] = 0.8 * fade(norm(ring([880, 1330, 1990, 2710], 0.5, 9) * (0.7 + 0.3 * np.sin(2 * np.pi * 38 * t)) + 0.3 * band(noise(0.5), 3000, 11000) * np.exp(-t * 25)))
+    s["hit_shield"] = force_field()
     s["hit_armour"] = 0.8 * fade(norm(ring([410, 673, 1127, 1710, 2590], 0.45, 13) + thump(200, 80, 0.45, 20, 0.5)))
     s["hit_flesh"] = fade(norm(thump(210, 60, 0.28, 18, 0.7)))
     t = t_of(0.8)

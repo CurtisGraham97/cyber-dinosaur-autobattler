@@ -8,13 +8,15 @@ const MODEL := "res://assets/models/fx/%s.glb"
 # How each weapon fires, and "acid" for what a dilo spits. Lists are by weapon tier. "speed" is
 # in metres a second, or "time" is how long it always takes. Every gun fires "volleys" times,
 # "gap" seconds apart. "size" is the length of a shot and "blast" the radius of its impact, in
-# metres. "arc" is how high it is lobbed, and "scatter" how far apart shots land.
+# metres. "arc" is how high it is lobbed, and "scatter" how far apart shots land. A gun with a
+# "beam" fires that for so many seconds in place of a shot, "size" metres wide, after gathering
+# power for "charge" seconds; both are as long as they take in its sound.
 const SHOTS := {
 	"laser": {"speed": 75.0, "volleys": [1, 2, 3], "gap": 0.08, "size": [2.8, 3.2, 3.8], "blast": [2.0, 2.3, 2.8], "arc": 0.0, "scatter": 0.5},
 	# As long as the launch takes in its sound.
 	"rockets": {"time": 0.34, "volleys": [1, 2, 3], "gap": 0.09, "size": [1.8, 2.0, 2.2], "blast": [3.4, 3.8, 4.3], "arc": 2.2, "scatter": 1.3},
 	"shredder": {"speed": 80.0, "volleys": [4, 5, 7], "gap": 0.05, "size": [1.6, 1.8, 2.0], "blast": [1.3, 1.5, 1.7], "arc": 0.0, "scatter": 1.2},
-	"plasma": {"speed": 34.0, "volleys": [1, 1, 1], "gap": 0.0, "size": [1.7, 2.1, 2.6], "blast": [2.4, 2.9, 3.6], "arc": 0.0, "scatter": 0.6, "spin": 11.0},
+	"plasma": {"charge": 0.8, "beam": 0.5, "time": 0.06, "volleys": [1, 1, 1], "gap": 0.0, "size": [0.5, 0.65, 0.85], "blast": [2.4, 2.9, 3.6], "arc": 0.0, "scatter": 0.3},
 	"acid": {"speed": 30.0, "volleys": [1, 1, 1], "gap": 0.0, "size": [2.3, 2.3, 2.3], "blast": [2.4, 2.4, 2.4], "arc": 2.4, "scatter": 0.0},
 }
 # These only kick up dust when they hit the ground.
@@ -23,7 +25,45 @@ const LIFE := 1.3
 # How long a splat stays on the ground.
 const POOL_LIFE := 3.0
 
+# A beam, brightest along its middle, with pulses racing down it. Runs along y.
+const BEAM_SHADER := "
+shader_type spatial;
+render_mode unshaded, cull_back, depth_draw_never, shadows_disabled;
+uniform vec3 color : source_color;
+uniform float power = 1.0;
+uniform float reach = 10.0;
+
+void fragment() {
+	// How near the middle this is, whichever way it is seen from.
+	vec3 along = normalize((VIEW_MATRIX * MODEL_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
+	vec3 side = normalize(cross(along, VIEW));
+	float middle = sqrt(max(1.0 - pow(dot(NORMAL, side), 2.0), 0.0));
+	float run = UV.y * 2.0 * reach;
+	float pulse = 0.75 + 0.25 * sin(run * 2.2 + TIME * 70.0) * sin(run * 0.9 + TIME * 43.0);
+	float core = smoothstep(0.90, 0.985, middle);
+	ALBEDO = mix(color * (0.6 + 0.6 * pulse), vec3(1.0), core);
+	ALPHA = clamp((pow(middle, 2.0) * 0.9 + core) * power, 0.0, 1.0);
+}
+"
+# A ball of light: white in the middle, fading to nothing at the edge.
+const ORB_SHADER := "
+shader_type spatial;
+render_mode unshaded, cull_back, depth_draw_never, shadows_disabled;
+uniform vec3 color : source_color;
+
+void fragment() {
+	float middle = clamp(dot(NORMAL, VIEW), 0.0, 1.0);
+	float core = smoothstep(0.84, 0.96, middle);
+	ALBEDO = mix(color, vec3(1.0), core);
+	ALPHA = clamp(pow(middle, 2.0) * 0.9 + core, 0.0, 1.0);
+}
+"
+# How many specks of light a gun draws in while it charges, and from how far, in metres.
+const MOTES := 14
+const DRAW := 2.6
+
 static var _scenes := {}
+static var _shaders := {}
 
 
 # Fire a dino's weapon at another, or what it spits. Returns when the damage should show.
@@ -39,8 +79,129 @@ func shoot(u: Unit, target: Unit, hit: bool, kind := "") -> void:
 	for volley in how["volleys"][tier]:
 		for i in from.size():
 			var off: Vector3 = Vector3(randf_range(-1, 1), randf_range(-0.5, 0.5) if hit else 0.0, randf_range(-1, 1)) * how["scatter"]
-			_fly(kind, tier, from[i], to + off, time, volley * how["gap"] + i * how["gap"] * 0.5, hit, ground, volley == 0 and i == 0)
+			if how.has("beam"):
+				_beam(kind, tier, from[i], to + off, hit, ground, i == 0)
+			else:
+				_fly(kind, tier, from[i], to + off, time, volley * how["gap"] + i * how["gap"] * 0.5, hit, ground, volley == 0 and i == 0)
 	await get_tree().create_timer(time, false).timeout
+
+
+# Gather power at the end of each gun, for as long as its weapon takes to charge.
+func charge(u: Unit) -> void:
+	var kind := u.fighter.weapon
+	var color: Color = Gear.ITEMS[kind]["color"]
+	var wide: float = SHOTS[kind]["size"][u.fighter.weapon_tier - 1]
+	var time: float = SHOTS[kind]["charge"]
+	for i in muzzles(u.figure, kind).size():
+		var node := Node3D.new()
+		add_child(node)
+		var orb := _orb(node, color)
+		var light := _light(node, color)
+		var motes := []
+		for k in MOTES:
+			motes.append({"node": _orb(node, color), "way": Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1)).normalized(), "from": randf()})
+		var gather := create_tween()
+		gather.tween_method(func(t: float) -> void:
+			if not is_instance_valid(u) or not is_instance_valid(u.figure):
+				node.visible = false
+				return
+			# The guns sway with the dino.
+			node.position = muzzles(u.figure, kind)[i]
+			# Swells, trembling more and more, then draws tight just before it goes.
+			var full := pow(t, 1.4) * (1.0 - 0.45 * smoothstep(0.9, 1.0, t))
+			orb.scale = Vector3.ONE * wide * (0.3 + 1.8 * full) * (1.0 + 0.14 * t * sin(t * 95.0))
+			light.light_energy = 5.0 * full
+			for mote: Dictionary in motes:
+				# Round and round, faster as it fills up.
+				var x := fposmod(mote["from"] + t * (1.5 + 1.5 * t), 1.0)
+				var in_time := 1.0 - smoothstep(0.85, 0.95, t)
+				mote["node"].position = (mote["way"] as Vector3).rotated(Vector3.UP, x * 2.0) * DRAW * pow(1.0 - x, 1.6)
+				mote["node"].scale = Vector3.ONE * maxf(wide * 0.42 * sin(x * PI) * in_time, 0.001)
+			, 0.0, 1.0, time)
+		gather.tween_callback(node.queue_free)
+
+
+# A bright beam that hits at once, burns for a moment and thins away.
+func _beam(kind: String, tier: int, from: Vector3, to: Vector3, hit: bool, ground: Vector3, first: bool) -> void:
+	var how: Dictionary = SHOTS[kind]
+	var color: Color = Gear.ITEMS[kind]["color"]
+	var wide: float = how["size"][tier]
+	var length := from.distance_to(to)
+	var way := (to - from) / maxf(length, 0.01)
+	var node := Node3D.new()
+	node.transform = Transform3D(Basis(Quaternion(Vector3.UP, way)), from)
+	add_child(node)
+	var tube := CylinderMesh.new()
+	tube.top_radius = 1.0
+	tube.bottom_radius = 1.0
+	tube.height = length
+	tube.cap_top = false
+	tube.cap_bottom = false
+	tube.radial_segments = 24
+	var material := _light_material(BEAM_SHADER, color)
+	material.set_shader_parameter("reach", length)
+	var beam := _glowing(node, tube, material)
+	beam.position.y = length * 0.5
+	var ends := [_orb(node, color), _orb(node, color)]
+	ends[1].position.y = length
+	var light := _light(node, color)
+	light.position.y = length
+	_flash(kind, from, way, 2.4 + 0.4 * tier)
+	blast(kind, to, how["blast"][tier] * (1.0 if first else 0.72) * (1.0 if hit else 0.8), ground if hit else to)
+	var burn := create_tween()
+	burn.tween_method(func(t: float) -> void:
+		# Bursts out wide, settles, then thins to a thread.
+		var open := smoothstep(0.0, 0.05, t) * (1.0 + 0.9 * (1.0 - smoothstep(0.05, 0.25, t))) * (1.0 - smoothstep(0.6, 1.0, t))
+		var flicker := open * (1.0 + 0.10 * sin(t * 120.0))
+		beam.scale = Vector3(maxf(wide * flicker, 0.001), 1.0, maxf(wide * flicker, 0.001))
+		material.set_shader_parameter("power", 1.0 - smoothstep(0.75, 1.0, t))
+		ends[0].scale = Vector3.ONE * maxf(wide * 1.7 * flicker, 0.001)
+		ends[1].scale = Vector3.ONE * maxf(wide * 2.4 * flicker, 0.001)
+		light.light_energy = 9.0 * open
+		, 0.0, 1.0, how["beam"])
+	burn.tween_callback(node.queue_free)
+
+
+func _orb(parent: Node3D, color: Color) -> MeshInstance3D:
+	var ball := SphereMesh.new()
+	ball.radius = 1.0
+	ball.height = 2.0
+	ball.radial_segments = 20
+	ball.rings = 10
+	var orb := _glowing(parent, ball, _light_material(ORB_SHADER, color))
+	orb.scale = Vector3.ONE * 0.001
+	return orb
+
+
+static func _glowing(parent: Node3D, mesh: Mesh, material: Material) -> MeshInstance3D:
+	var node := MeshInstance3D.new()
+	node.mesh = mesh
+	node.material_override = material
+	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(node)
+	return node
+
+
+static func _light(parent: Node3D, color: Color) -> OmniLight3D:
+	var light := OmniLight3D.new()
+	light.light_color = color
+	light.light_energy = 0.0
+	light.omni_range = 9.0
+	parent.add_child(light)
+	return light
+
+
+static func _light_material(code: String, color: Color) -> ShaderMaterial:
+	if not _shaders.has(code):
+		_shaders[code] = Shader.new()
+		_shaders[code].code = code
+	var material := ShaderMaterial.new()
+	material.shader = _shaders[code]
+	# Deeper than the gun's own colour, which looks white when it glows.
+	material.set_shader_parameter("color", Color.from_hsv(color.h, minf(color.s * 1.6, 1.0), color.v))
+	# Over shields and the see-through copies of dinos.
+	material.render_priority = 1
+	return material
 
 
 # Where shots leave a dino: the end of each gun, or its mouth.
@@ -91,8 +252,6 @@ func _fly(kind: String, tier: int, from: Vector3, to: Vector3, time: float, dela
 		var at := _along(from, to, how["arc"], t)
 		var way := (_along(from, to, how["arc"], t + 0.02) - at).normalized()
 		shot.transform = Transform3D(Basis(Quaternion(Vector3.RIGHT, way)).scaled(Vector3.ONE * size), at)
-		if how.has("spin"):
-			shot.rotate_object_local(Vector3(0.4, 1.0, 0.3).normalized(), t * how["spin"])
 		if kind == "rockets" and t - dropped[0] > 0.13:
 			dropped[0] = t
 			_leave_smoke(at - way * size * 0.6, size * 0.45)

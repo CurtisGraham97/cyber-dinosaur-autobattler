@@ -65,6 +65,8 @@ func show_dino(id: String) -> void:
 	var facts := Rig.heading(top, "%d gold" % type["cost"], 24, Rig.GOLD)
 	facts.size_flags_vertical = SIZE_SHRINK_CENTER
 	Rig.screen(left, portraits.dino_texture({"id": id, "gear": {}}, Vector2i(640, 340)), 210)
+	if Catalog.class_line(id) != "":
+		Rig.heading(left, Catalog.class_line(id), 18, Rig.CYAN).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	Rig.wrapped(left, type["info"], 16, Rig.TEXT)
 	_add_stats(left, type)
 

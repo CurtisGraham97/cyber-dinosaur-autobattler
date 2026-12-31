@@ -22,7 +22,7 @@ const TYPES := {
 	"ptera": {"name": "Ptera", "tags": ["flying"], "hp": 31.0, "attack": 17.0, "range": 1, "move": 7, "accuracy": 80, "evasion": 15, "armour": 0.0, "cost": 30, "size": 15.5, "color": Color(0.75, 0.75, 1.0), "info": "Flies over anything. Hits harder the further it flew first."},
 	"dilo": {"name": "Dilo", "tags": ["small"], "hp": 30.0, "attack": 11.0, "range": 1, "move": 5, "accuracy": 80, "shot": {"attack": 20.0, "range": 2, "accuracy": 70, "vs": {"armour": 2.0}}, "evasion": 5, "armour": 0.0, "cost": 30, "size": 15.8, "color": Color(0.6, 0.8, 0.1), "info": "Acid spit does double damage to armour, or can blind instead."},
 	"pachy": {"name": "Pachy", "tags": ["charge"], "hp": 42.0, "attack": 13.5, "range": 1, "move": 5, "accuracy": 80, "evasion": 5, "armour": 0.0, "cost": 30, "size": 13.4, "color": Color(1.0, 0.6, 0.4), "info": "Charges in. Its first hit stuns for a turn."},
-	"trike": {"name": "Trike", "tags": [], "hp": 50.0, "attack": 25.0, "range": 1, "move": 5, "accuracy": 80, "evasion": 0, "armour": 0.0, "cost": 40, "size": 19.5, "color": Color(1.0, 0.9, 0.2), "info": "Strong fighter. Friends beside it are harder to hit."},
+	"trike": {"name": "Trike", "tags": ["plated"], "hp": 50.0, "attack": 25.0, "range": 1, "move": 5, "accuracy": 80, "evasion": 0, "armour": 0.0, "cost": 40, "size": 19.5, "color": Color(1.0, 0.9, 0.2), "info": "Strong fighter. Friends beside it are harder to hit."},
 	"spino": {"name": "Spino", "tags": ["aquatic", "titan"], "hp": 75.0, "attack": 26.0, "range": 1, "move": 4, "accuracy": 80, "evasion": -5, "armour": 0.0, "cost": 50, "size": 24.1, "color": Color(0.3, 0.5, 1.0), "info": "Powerful. At home in water, and hits harder from it."},
 	"brachio": {"name": "Brachio", "tags": ["titan"], "hp": 150.0, "attack": 14.5, "range": 2, "move": 3, "accuracy": 75, "evasion": -10, "armour": 0.0, "cost": 50, "size": 29.7, "color": Color(0.8, 0.65, 0.5), "info": "Huge and very slow. Its Herdsong heals friends nearby."},
 	"trex": {"name": "T-rex", "tags": ["titan"], "hp": 92.0, "attack": 36.0, "range": 1, "move": 4, "accuracy": 75, "evasion": -5, "armour": 0.0, "cost": 60, "size": 21.9, "color": Color(1.0, 0.45, 0.15), "info": "Elite. Hits very hard, and eats the dead to heal."},
@@ -48,9 +48,6 @@ const EDGES := {
 	"pachy": {
 		"strong": {"ids": ["trex", "stego", "compy"], "why": "One stun costs a big hitter its whole go. It simply outlasts Compies."},
 		"weak": {"ids": ["raptor", "ankylo", "dilo"], "why": "Packs surround it, armour outlasts its charge and spit outranges it."}},
-	"trike": {
-		"strong": {"ids": ["stego", "pachy"], "why": "Hits about twice as hard as they do, so it wins a straight fight."},
-		"weak": {"ids": ["raptor", "ptera", "dilo"], "why": "Costly, so there are few of them: packs, dives and spit wear them down."}},
 }
 
 # Prices are whole tens of gold. Rules that weigh dinos and attachments by what they cost count in
@@ -99,6 +96,11 @@ static func matchup(id: String) -> String:
 		return ""
 	var info: Dictionary = GROUPS[group(id)]
 	return "%s: beats %s, weak to %s" % [info["name"], info["strong"], info["weak"]]
+
+
+# What class of dino it is, in a line for the screens: its group, or that it flies; or "".
+static func class_line(id: String) -> String:
+	return "Flying: goes over trees, water, cliffs and other dinos" if "flying" in tags(id) else matchup(id)
 
 
 # What a dino is good against, as {ids, why}, for its card.

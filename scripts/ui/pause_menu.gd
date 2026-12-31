@@ -11,6 +11,8 @@ signal toggled(on: bool)
 
 const WARNING := "Press again to leave"
 
+# Asked when Escape is pressed with the menu shut. Returns whether it had another use for the key.
+var before_opening := func() -> bool: return false
 # The cards on the Help tab.
 var guide := DinoGuide.new()
 
@@ -72,7 +74,7 @@ func _ready() -> void:
 # Before anything else, so that nothing on the screen can take the key.
 func _input(event: InputEvent) -> void:
 	if event is InputEventKey and event.keycode == KEY_ESCAPE:
-		if event.pressed and not event.echo:
+		if event.pressed and not event.echo and (is_open() or not before_opening.call()):
 			toggle()
 		get_viewport().set_input_as_handled()
 

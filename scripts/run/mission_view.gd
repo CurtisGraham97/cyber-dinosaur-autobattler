@@ -1,9 +1,12 @@
 class_name MissionView
 extends Node3D
-# Shows a mission's objectives on the board: reactors, the command post, uplinks, the egg
-# and the places to reach.
+# Shows a mission's objectives on the board: reactors, the command post and where the enemy lands
+# next, uplinks, the egg and the places to reach.
 
 const GOAL_COLOR := Color(1.0, 0.8, 0.2)
+# Whole and blown up, from assets/models/convoy/source/build_props.py.
+const REACTOR := preload("res://assets/models/reactor/reactor.glb")
+const REACTOR_WRECK := preload("res://assets/models/reactor/reactor_wreck.glb")
 const DARK := Color(0.16, 0.17, 0.22)
 
 var _mission: Mission
@@ -13,6 +16,9 @@ var _props: Array[Node3D] = []
 var _glows: Array[StandardMaterial3D] = []
 var _labels: Array[Label3D] = []
 var _egg: Node3D
+# Where the next group lands in a siege, and which turn it is drawn for.
+var _landing: Node3D
+var _landing_turn := -1
 
 
 func setup(mission: Mission, board: Board) -> void:
@@ -30,10 +36,12 @@ func setup(mission: Mission, board: Board) -> void:
 		_glows.append(glow)
 		match mission.objective:
 			"demolition":
-				_part(prop, _cylinder(1.6, 1.9, 1.0), 0.5, _solid(DARK))
-				_part(prop, _cylinder(0.9, 0.9, 3.2), 2.2, glow)
-				_part(prop, _cylinder(1.3, 1.0, 0.7), 4.0, _solid(DARK))
-				glow.albedo_color = Color(1.0, 0.5, 0.15)
+				var working := _model(prop, REACTOR)
+				var players := working.find_children("*", "AnimationPlayer", true, false)
+				if not players.is_empty():
+					players[0].get_animation("idle").loop_mode = Animation.LOOP_LINEAR
+					players[0].play("idle")
+				_model(prop, REACTOR_WRECK).hide()
 			"defend":
 				_part(prop, _cylinder(1.9, 2.1, 0.4), 0.2, _solid(DARK))
 				_part(prop, _cylinder(0.15, 0.2, 7.0), 3.5, glow)
@@ -66,10 +74,11 @@ func refresh(units: Array[Unit]) -> void:
 		match _mission.objective:
 			"demolition":
 				_labels[i].text = "Destroyed" if _mission.planted[i] else "Reactor"
-				if _mission.planted[i]:
-					_glows[i].albedo_color = Color(0.1, 0.08, 0.08)
+				_props[i].get_child(0).visible = not _mission.planted[i]
+				_props[i].get_child(1).visible = _mission.planted[i]
 			"defend":
 				_labels[i].text = "Command post"
+				_show_landing()
 			"uplink":
 				var holder := _mission.holders[i]
 				var color: Color = {Mission.NOBODY: Color(0.8, 0.8, 0.9), 0: Board.PLAYER_COLOR, 1: Board.ENEMY_COLOR}[holder]
@@ -93,6 +102,30 @@ func refresh(units: Array[Unit]) -> void:
 			_egg.position = _board.hex_top(_mission.egg)
 
 
+# Mark where the next group of enemies lands, and when.
+func _show_landing() -> void:
+	var next := _mission.next_landing()
+	if next.get("turn", -1) == _landing_turn:
+		return
+	_landing_turn = next.get("turn", -1)
+	if _landing != null:
+		_landing.queue_free()
+		_landing = null
+	if next.is_empty():
+		return
+	_landing = Node3D.new()
+	add_child(_landing)
+	_landing.add_child(_board.rings(_mission._around(next["hex"]), Color(Board.ENEMY_COLOR, 0.45), 0.0, 0.9, 0.14))
+	_landing.add_child(_board.rings([next["hex"]], Color(Board.ENEMY_COLOR, 0.95), 0.72, 1.0, 0.2))
+	var beam := Node3D.new()
+	beam.position = _board.hex_top(next["hex"])
+	_landing.add_child(beam)
+	_part(beam, _cylinder(0.12, 0.3, 9.0), 4.5, _glow(Color(Board.ENEMY_COLOR, 0.8)))
+	var label := _label(beam, 10.0)
+	label.text = "%d land%s here on turn %d" % [next["count"], "s" if next["count"] == 1 else "", next["turn"]]
+	label.modulate = Board.ENEMY_COLOR.lightened(0.25)
+
+
 # Float some news over a hex, with a blast if a reactor went up.
 func announce(text: String, hex: Vector2i) -> void:
 	var news := _label(self, 0.0)
@@ -105,6 +138,12 @@ func announce(text: String, hex: Vector2i) -> void:
 	rise.tween_callback(news.queue_free)
 	if _mission.objective == "demolition" and hex in _mission.sites:
 		_board.effects.blast("kamikaze", _board.hex_top(hex), 6.0)
+
+
+func _model(parent: Node3D, scene: PackedScene) -> Node3D:
+	var node: Node3D = scene.instantiate()
+	parent.add_child(node)
+	return node
 
 
 func _part(parent: Node3D, mesh: Mesh, y: float, material: Material) -> MeshInstance3D:

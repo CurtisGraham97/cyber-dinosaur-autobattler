@@ -306,7 +306,7 @@ func _describe(index: int, stop: Dictionary) -> String:
 	if stop["kind"] == "boss":
 		var boss: Array = run.land(index)["boss"]
 		title = "%s, %s of %s" % [boss[1], Catalog.get_type(boss[0])["name"], run.land(index)["name"]]
-	return "%s    Reward %d gold    %d turns\n%s %s" % [title, run.reward(index, stop), objective["turns"], objective["goal"], objective["how"]]
+	return "%s    Reward %d gold%s    %d turns\n%s %s" % [title, run.reward(index, stop), " and a random dino" if objective.get("dino", false) else "", objective["turns"], objective["goal"], objective["how"]]
 
 
 # The stop under a point as {continent, row, lane}, or empty.

@@ -11,10 +11,12 @@ func _init() -> void:
 	_test_shops()
 	_test_scenes()
 	_test_casualties()
+	_test_hatching()
 	_test_save()
 	_test_bad_data()
 	_test_two_players()
 	_test_objectives()
+	_test_siege()
 	_test_online_rules_unchanged()
 	print("%s" % ("ALL PASSED" if failures == 0 else "%d FAILED" % failures))
 	quit(failures)
@@ -252,6 +254,56 @@ func _test_casualties() -> void:
 	_expect(run.won, "beating the last boss wins the run")
 
 
+# The egg from a rescue.
+func _test_hatching() -> void:
+	var kinds := [{}, {}, {}, {}, {}, {}, {}]
+	for i in 420:
+		var run := _begin(i)
+		run.continent = i % 7
+		run.travel(0)
+		run.stop()["objective"] = "rescue"
+		var again := Campaign.from_data(run.to_data())
+		var result := run.finish_fight(true, [])
+		var id: String = result["hatched"][0][0]
+		kinds[i % 7][id] = true
+		if run.roster.size() != 6 or run.roster[-1]["id"] != id or result["hatched"] != [[id, 0, 0]] or not Campaign.is_result(result):
+			_expect(false, "a rescued egg hatches: %s" % result)
+		again.saves = false
+		again.stop()["objective"] = "rescue"
+		_expect(again.finish_fight(true, [])["hatched"] == result["hatched"], "fighting again gives the same dino")
+	for c in 7:
+		var most: int = [30, 40, 50, 60, 60, 60, 60][c]
+		_expect(kinds[c].keys().all(func(id: String) -> bool: return Catalog.cost(id) <= most), "nothing too good hatches on continent %d: %s" % [c + 1, kinds[c].keys()])
+		_expect(kinds[c].keys().any(func(id: String) -> bool: return Catalog.cost(id) == most), "but the best allowed can")
+	var all := {}
+	for some in kinds.slice(3):
+		all.merge(some)
+	_expect(all.size() == Catalog.TYPES.size(), "later it can be any kind (%d of %d)" % [all.size(), Catalog.TYPES.size()])
+	for case in [["rescue", false], ["uplink", true]]:
+		var run := _begin(3)
+		run.travel(0)
+		run.stop()["objective"] = case[0]
+		_expect(run.finish_fight(case[1], [])["hatched"].is_empty() and run.roster.size() == 5, "no egg from a %s that is %s" % [case[0], "won" if case[1] else "lost"])
+
+	# With two players each gets one, and a full army gets gold instead.
+	var both := Campaign.begin(["strike", "herd"], 9, "gondra")
+	both.saves = false
+	while both.army(0).size() < Campaign.ARMY_LIMIT[2]:
+		both.roster.append(Campaign.new_dino("compy", 0))
+	both.travel(0)
+	both.stop()["objective"] = "rescue"
+	var before := both.purses.duplicate()
+	var result := both.finish_fight(true, [])
+	var price: int = result["hatched"][0][2]
+	_expect(both.army(0).size() == Campaign.ARMY_LIMIT[2] and price == Catalog.cost(result["hatched"][0][0]) and both.purses[0] - before[0] == result["gold"] + price, "a full army is paid instead")
+	_expect(both.army(1).size() == 4 and both.roster[-1]["owner"] == 1 and both.purses[1] - before[1] == result["gold"], "the other player gets a dino")
+	_expect(Campaign.is_result(result), "which can be sent")
+	for bad in [null, [["trex", 0]], [["dragon", 0, 0]], [[4, 0, 0]], [["trex", 0, 0], ["trex", 0, 0], ["trex", 0, 0]]]:
+		var wrong := result.duplicate(true)
+		wrong["hatched"] = bad
+		_expect(not Campaign.is_result(wrong), "hatched %s is refused" % [bad])
+
+
 func _test_save() -> void:
 	# Keep a real save safe.
 	var before := FileAccess.get_file_as_bytes(Campaign.SAVE) if FileAccess.file_exists(Campaign.SAVE) else PackedByteArray()
@@ -320,7 +372,10 @@ func _test_two_players() -> void:
 	var run := Campaign.begin(["strike", "herd"], 6, "gondra")
 	run.saves = false
 	_expect(run.army(0).size() == 5 and run.army(1).size() == 3, "each player has an army")
+	var roster := run.roster.duplicate(true)
 	_go_to(run, "ranch")
+	# Without any that hatched on the way.
+	run.roster = roster
 	run.purses.assign([50, 0])
 	_expect(not run.act(1, {"type": "buy", "index": 0}), "players only spend their own gold")
 	run.purses.assign([50, 50])
@@ -387,12 +442,12 @@ func _test_objectives() -> void:
 		_pass_turn(game)
 	_expect(game.winner == 1, "running out of time loses")
 
-	game = _stage("defend", [Vector2i(0, 13)], [Vector2i(8, 13)])
+	game = _stage("defend", [Vector2i(0, 13)], [Vector2i(13, 13)])
 	game.start()
 	for i in 3:
 		_pass_turn(game)
 	_expect(game.winner == 1 and game.breaches == 3, "three breaches lose the post")
-	game = _stage("defend", [Vector2i(8, 13)], [Vector2i(23, 13)])
+	game = _stage("defend", [Vector2i(13, 13)], [Vector2i(23, 13)])
 	game.start()
 	for i in game.turn_limit:
 		_pass_turn(game)
@@ -449,9 +504,55 @@ func _test_objectives() -> void:
 	game.start()
 	game.fighters[1].hp = 0.0
 	_pass_turn(game)
+	_expect(game.fighters.size() == 3 and game.fighters[2].side == 1 and game.fighters[2].ready, "in a siege they land the next turn")
+	game = _stage("uplink", [Vector2i(5, 13)], [Vector2i(20, 13)])
+	wave = [{"id": "compy", "gear": {}, "late": true}]
+	game.deploy(wave, 0, 1)
+	game.start()
+	game.fighters[1].hp = 0.0
+	_pass_turn(game)
 	_expect(game.winner == Match.PLAYING and game.fighters.size() == 2, "the fight goes on while more are coming")
 	_pass_turn(game)
 	_expect(game.fighters.size() == 3 and game.fighters[2].side == 1 and game.fighters[2].ready, "reinforcements arrive")
+
+
+# Defending: a camp around the post with room for everyone, and landings close by on all sides.
+func _test_siege() -> void:
+	for map_seed in range(1, 41):
+		var land := Terrain.new()
+		land.generate(map_seed)
+		for players in [1, 2]:
+			var what := " (map %d, %d players)" % [map_seed, players]
+			var game := Mission.new(land, 1, "defend")
+			var wave: Array[Dictionary] = []
+			for i in 10:
+				wave.append({"id": ["compy", "trex", "ptera"][i % 3], "gear": {}, "late": i >= 4})
+			var placed := game.deploy(wave, 0, map_seed)
+			var army: Array[Dictionary] = []
+			for i in Campaign.ARMY_LIMIT[players] * players:
+				army.append({"id": "trike", "hex": Vector2i(2, 13), "gear": {}, "owner": i % players})
+			game.seat(army, placed, players)
+			var hexes := army.map(func(dino: Dictionary) -> Vector2i: return dino["hex"])
+			_expect(game.can_seat(army, hexes, placed, players), "a full army fits in the camp" + what)
+			for entry in placed:
+				var gap: int = hexes.map(func(hex: Vector2i) -> int: return Hex.distance(hex, entry["hex"])).min()
+				_expect(gap >= 2 and not hexes.has(entry["hex"]), "nobody starts on top of the enemy" + what)
+			_expect(game.landings.keys() == [2, 3, 4, 5] and game.next_landing() == {"turn": 2, "hex": game.landings[2], "count": 2}, "groups land four turns running" + what)
+			for i in army.size():
+				game.add(Fighter.new(army[i], 0))
+			for entry in placed:
+				game.add(Fighter.new(entry, 1))
+			for f in game.fighters:
+				f.max_hp = 9999.0
+				f.hp = 9999.0
+			game.start()
+			_pass_turn(game)
+			_expect(game.fighters.size() == army.size() + 6 and game.next_landing().get("turn") == 3, "the first group is down" + what)
+			for f: Fighter in game.fighters.slice(-2):
+				_expect(Hex.distance(f.hex, game.landings[2]) <= 4 and game._is_outside(f.hex), "where the marker was" + what)
+		# The camp is only for this mission.
+		Mission.new(land, 1, "uplink")
+		_expect(land.in_zone(Vector2i(1, 13), 0) and not land.in_zone(Terrain.MIDDLE, 0), "other missions start at the edge")
 
 
 # Online play uses plain Match, which still has to end by elimination or in a draw.

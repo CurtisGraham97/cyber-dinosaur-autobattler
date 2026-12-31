@@ -89,6 +89,24 @@ func _test_dino(id: String) -> void:
 	var guns := figure.find_children("gun*", "MeshInstance3D", true, false)
 	_expect(guns.size() == 2 and is_equal_approx(guns[0].position.z, -guns[1].position.z), "a %s figure has a laser on each side" % id)
 	figure.free()
+	for gear in [{}, {"rockets": 3, "shield": 3, "armour": 3, "flesh": 3, "bomb": 3}]:
+		_test_shield(id, gear)
+
+
+# The shield goes around all of a dino, and what it carries. The ptera's is made for the pose
+# it hovers in, not the one it is measured in here.
+func _test_shield(id: String, gear: Dictionary) -> void:
+	if Figure.SHIELD_FITS.has(id):
+		return
+	var figure := Figure.new()
+	figure.setup(Fighter.new({"id": id, "hex": Vector2i.ZERO, "gear": gear}, 0))
+	var furthest := 0.0
+	for mesh: MeshInstance3D in figure._model.find_children("*", "MeshInstance3D", true, false):
+		var place := figure._shield.transform.affine_inverse() * figure._transform_in(mesh, figure._pivot)
+		for point: Vector3 in mesh.mesh.get_faces():
+			furthest = maxf(furthest, (place * point).length())
+	_expect(furthest > 0.4 and furthest < 0.5, "%s with %d attachments is inside its shield" % [id, gear.size()])
+	figure.free()
 
 
 func _check_worn(model: Node3D, follower: BoneAttachment3D, gear: Dictionary, what: String) -> void:

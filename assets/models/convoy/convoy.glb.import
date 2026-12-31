@@ -3,13 +3,13 @@
 importer="scene"
 importer_version=1
 type="PackedScene"
-uid="uid://d04uw03x0vgup"
-path="res://.godot/imported/targeting.glb-c814b8e2d9b458e04b49df408a76eae8.scn"
+uid="uid://bpbbqir0lwjg"
+path="res://.godot/imported/convoy.glb-790a33153577610120efffdba2202088.scn"
 
 [deps]
 
-source_file="res://assets/models/gear/tech/targeting.glb"
-dest_files=["res://.godot/imported/targeting.glb-c814b8e2d9b458e04b49df408a76eae8.scn"]
+source_file="res://assets/models/convoy/convoy.glb"
+dest_files=["res://.godot/imported/convoy.glb-790a33153577610120efffdba2202088.scn"]
 
 [params]
 

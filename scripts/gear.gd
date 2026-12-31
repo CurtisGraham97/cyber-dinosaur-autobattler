@@ -16,7 +16,7 @@ const ITEMS := {
 	"laser": {"name": "Laser", "good_vs": "shield", "costs": [20, 30, 40], "range": 3, "accuracy": 75, "damage": [9.0, 13.0, 18.0], "vs": {"shield": 1.8, "armour": 0.7, "flesh": 0.8}, "color": Color(0.3, 0.9, 1.0)},
 	"rockets": {"name": "Rockets", "good_vs": "armour", "costs": [20, 30, 40], "range": 4, "accuracy": 60, "splash": 0.5, "damage": [10.0, 14.0, 20.0], "vs": {"shield": 0.7, "armour": 1.8, "flesh": 0.8}, "color": Color(1.0, 0.6, 0.2)},
 	"shredder": {"name": "Shredder", "good_vs": "flesh", "costs": [20, 30, 40], "range": 2, "accuracy": 70, "damage": [9.0, 13.0, 18.0], "vs": {"shield": 0.7, "armour": 0.7, "flesh": 1.5}, "color": Color(1.0, 0.35, 0.4)},
-	"plasma": {"name": "Plasma", "good_vs": "all", "costs": [20, 30, 40], "range": 3, "accuracy": 70, "damage": [9.0, 13.0, 18.0], "vs": {"shield": 1.1, "armour": 1.1, "flesh": 1.1}, "color": Color(0.8, 0.5, 1.0)},
+	"plasma": {"name": "Plasma Lance", "good_vs": "all", "costs": [20, 30, 40], "range": 3, "accuracy": 70, "damage": [9.0, 13.0, 18.0], "vs": {"shield": 1.1, "armour": 1.1, "flesh": 1.1}, "color": Color(0.8, 0.5, 1.0)},
 	"shield": {"name": "Shield", "costs": [20, 30, 40], "amount": [20.0, 45.0, 80.0]},
 	"armour": {"name": "Armour", "costs": [20, 30, 40], "amount": [20.0, 45.0, 80.0]},
 	"flesh": {"name": "Flesh", "costs": [20, 30, 40], "amount": [20.0, 45.0, 80.0]},

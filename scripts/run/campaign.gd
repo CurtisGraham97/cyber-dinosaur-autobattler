@@ -10,7 +10,7 @@ extends RefCounted
 # Stops on the map are dictionaries:
 #   {"kind": "fight" | "ranch" | "tech" | "boss" | "mystery" | "event", "place": Vector2, "seed": int,
 #    "next": [int], "done": bool, "objective": String, "visited": true once it has been, and while
-#    shopping "shops": [{"stock", "rerolls", "tech"} for each player]}
+#    shopping "shops": [{"stock", "rerolls", "tech", "special"} for each player]}
 # A mystery stop also has what it "holds", and turns into that when someone gets there. An
 # "event" is a scene from Mystery; its "shops" are [{"chosen": int, "lines": [String]}].
 # "next" lists the stops in the following row that a path leads to.
@@ -27,7 +27,7 @@ const SAVE := "user://campaign.save"
 const COOP_SAVE := "user://coop.save"
 # A solo fight left part-way through; see save_fight.
 const FIGHT_SAVE := "user://fight.save"
-const SAVE_VERSION := 4
+const SAVE_VERSION := 5
 # Stops that are visited rather than fought at.
 const VISITS := ["ranch", "tech", "event"]
 
@@ -46,6 +46,9 @@ const LOSS_GOLD := 30
 # Reward for a fight: a base plus this much per continent.
 const FIGHT_GOLD := 50
 const FIGHT_GOLD_STEP := 10
+# The dearest dino that can hatch from a rescued egg on each of the first continents. After
+# those it can be any.
+const HATCH_MOST := [30, 40, 50]
 const BOSS_GOLD := 100
 const BOSS_GOLD_STEP := 20
 
@@ -55,6 +58,16 @@ const HEAL_COST := 10
 const TECH_SHOP_ITEMS := 5  # On top of implants, which are always in stock.
 const TECH_SHOP_TECH := 3
 const BOSS_TECH := 3
+# From army upgrades: dinos to choose from when an egg hatches, gold for a destroyed enemy with
+# attachments, and the tier and price of what the black market sells.
+const CLUTCH := 2
+const SALVAGE_GOLD := 5
+const SPECIAL_TIER := 2
+const SPECIAL_COST := 40
+# Upgrades there used to be. Runs that own one get this much gold for it, and a boss or shop
+# that was offering one offers another.
+const RETIRED := {"targeting": "marked", "camouflage": "high_ground"}
+const RETIRED_GOLD := 90
 
 # Two rows of each continent are a ranch beside a tech shop, open to every path: one at one of
 # these rows, and one just before the boss. There are no other shops in plain sight, so
@@ -111,6 +124,8 @@ var roster: Array[Dictionary] = []
 var tech: Array[String] = []
 # Upgrades on offer from a beaten boss, until one is taken.
 var spoils: Array[String] = []
+# With a Hatchery: the kinds of dino each player can choose from, until they have.
+var eggs := []
 var fights_won := 0
 var won := false
 var lost := false
@@ -263,7 +278,7 @@ func stop() -> Dictionary:
 
 # Lanes in the next row that can be travelled to.
 func choices() -> Array:
-	if state == AT or won or lost or not spoils.is_empty():
+	if state == AT or won or lost or not spoils.is_empty() or eggs.any(func(ids: Array) -> bool: return not ids.is_empty()):
 		return []
 	return range(rows_here()[0].size()) if row == -1 else rows_here()[row][lane]["next"]
 
@@ -310,19 +325,21 @@ func reward(p_continent: int, p_stop: Dictionary) -> int:
 			+ (MYSTERY_GOLD if p_stop.has("mystery") else 0)
 
 
-# After a fight. `fallen` holds the places in the roster of the dinos that went down.
+# After a fight. `fallen` holds the places in the roster of the dinos that went down, and `wrecks`
+# is how many enemies with attachments did.
 # Every player gets the whole reward. Returns what came of it, for the result screen; the
-# fallen are listed as [name, owner].
-func finish_fight(victory: bool, fallen: Array) -> Dictionary:
-	var result := {"victory": victory, "gold": 0, "wounded": [], "dead": [], "boss": stop()["kind"] == "boss",
-			"continent": land()["name"]}
+# fallen are listed as [name, owner], and hatched dinos as [id, owner, gold], with the gold paid
+# for one there was no room for, or 0.
+func finish_fight(victory: bool, fallen: Array, wrecks := 0) -> Dictionary:
+	var result := {"victory": victory, "gold": 0, "wounded": [], "dead": [], "hatched": [], "boss": stop()["kind"] == "boss",
+			"continent": land()["name"], "salvage": wrecks * SALVAGE_GOLD if "salvage" in tech else 0}
 	if saves and players == 1:
 		erase_save(FIGHT_SAVE)
 	var kept: Array[Dictionary] = []
 	for i in roster.size():
 		var dino := roster[i]
 		var dino_name: String = Catalog.get_type(dino["id"])["name"]
-		if i in fallen and dino["wounded"]:
+		if i in fallen and (dino["wounded"] or "blood_money" in tech):
 			result["dead"].append([dino_name, dino["owner"]])
 			continue
 		if i in fallen:
@@ -332,14 +349,21 @@ func finish_fight(victory: bool, fallen: Array) -> Dictionary:
 	roster = kept
 
 	if victory:
-		result["gold"] = reward(continent, stop()) + (20 if "bonds" in tech else 0)
+		result["gold"] = (reward(continent, stop()) + (20 if "bonds" in tech else 0)) * (2 if "blood_money" in tech else 1)
 		fights_won += 1
 		stop()["done"] = true
 		if "medbay" in tech:
 			heal_all()
+		if Objective.get_type(stop()["objective"]).get("dino", false):
+			if "hatchery" in tech:
+				eggs = range(players).map(func(player: int) -> Array: return _clutch(player, CLUTCH))
+			else:
+				for player in players:
+					result["hatched"].append(_welcome(_clutch(player, 1)[0], player))
 	else:
 		result["gold"] = LOSS_GOLD
 		lives -= 1
+	result["gold"] += result["salvage"]
 	for player in players:
 		purses[player] += result["gold"]
 	state = WAITING
@@ -356,6 +380,34 @@ func finish_fight(victory: bool, fallen: Array) -> Dictionary:
 	return result
 
 
+# Different kinds of dino that could hatch from a player's egg. It depends only on the stop, so
+# fighting again from a save doesn't change it.
+func _clutch(player: int, count: int) -> Array:
+	var ids := Catalog.TYPES.keys().filter(func(kind: String) -> bool: return continent >= HATCH_MOST.size() or Catalog.cost(kind) <= HATCH_MOST[continent])
+	var rng := _shop_rng(player, 500)
+	return range(count).map(func(_k: int) -> String: return ids.pop_at(rng.randi() % ids.size()))
+
+
+# Which of the eggs' dinos a player wants. It may come from another computer. Returns whether it
+# was done.
+func hatch(player: int, index: Variant) -> bool:
+	if eggs.is_empty() or not index is int or index < 0 or index >= eggs[player].size():
+		return false
+	_welcome(eggs[player][index], player)
+	eggs[player] = []
+	save()
+	return true
+
+
+# Give a player a dino, or its price if their army is full. Returns [id, player, gold paid].
+func _welcome(id: String, player: int) -> Array:
+	if army(player).size() < ARMY_LIMIT[players]:
+		roster.append(new_dino(id, player))
+		return [id, player, 0]
+	purses[player] += Catalog.cost(id)
+	return [id, player, Catalog.cost(id)]
+
+
 # A continent is won: on to the next, with a rest and a free upgrade.
 func _conquer() -> void:
 	tech.assign(tech.filter(func(id: String) -> bool: return Tech.TYPES.has(id)))
@@ -365,10 +417,22 @@ func _conquer() -> void:
 	heal_all()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = stop()["seed"]
-	spoils.assign(_shuffled(_unowned_tech(), rng).slice(0, BOSS_TECH))
+	spoils.assign(_suited(_shuffled(_unowned_tech(), rng)).slice(0, BOSS_TECH))
 	continent += 1
 	row = -1
 	lane = 0
+
+
+# Upgrades in the order a boss offers them: first one made for a kind of dino in the army, then
+# others that do something for it, then the rest.
+func _suited(ids: Array) -> Array:
+	var useful := ids.filter(func(id: String) -> bool: return roster.any(func(dino: Dictionary) -> bool: return Tech.suits(id, dino)))
+	var made := useful.filter(func(id: String) -> bool: return Catalog.GROUPS.has(Tech.TYPES[id].get("for", "")))
+	var out := made.slice(0, 1)
+	for id in useful + ids:
+		if not id in out:
+			out.append(id)
+	return out
 
 
 # The stop in the current row that was visited.
@@ -449,7 +513,7 @@ func _fit_wave(wave: Array[Dictionary], budget: float, favoured: String, rng: Ra
 
 # Do something at the current shop for a player:
 #   {"type": "buy" | "sell" | "heal", "index": int}, {"type": "fit", "index": int, "item": String},
-#   {"type": "tech", "id": String} or {"type": "reroll"}
+#   {"type": "special", "index": int}, {"type": "tech", "id": String} or {"type": "reroll"}
 # or at a scene, once: {"type": "choose", "option": int}
 # For their dinos "index" counts only their own, so the other player's dealings can't shift it.
 # It may come from another computer, so nothing about it is taken on trust. Returns whether
@@ -472,7 +536,7 @@ func _act(action: Dictionary) -> bool:
 		return false
 	var ranch: bool = stop()["kind"] == "ranch"
 	var i := -1
-	if action.get("type") in ["sell", "heal", "fit"]:
+	if action.get("type") in ["sell", "heal", "fit", "special"]:
 		if index >= army().size():
 			return false
 		i = army()[index]
@@ -506,12 +570,22 @@ func _act(action: Dictionary) -> bool:
 				return false
 			gold -= fit_price(i, item)
 			Gear.fit(roster[i]["gear"], item)
+		"special":
+			if ranch or not can_fit_special(i):
+				return false
+			gold -= special_price(i)
+			while roster[i]["gear"].get(shop()["special"], 0) < SPECIAL_TIER:
+				Gear.fit(roster[i]["gear"], shop()["special"])
+			shop()["special"] = ""
 		"tech":
 			var id: Variant = action.get("id")
 			if ranch or not id is String or not can_buy_tech(id):
 				return false
 			gold -= Tech.TYPES[id]["cost"]
 			tech.append(id)
+			if id == "black_market":
+				for player in players:
+					stop()["shops"][player]["special"] = _contraband(player, stop()["shops"][player]["stock"])
 		_:
 			return false
 	return true
@@ -529,10 +603,17 @@ func _fill_shop(at: Dictionary) -> void:
 		if at["kind"] == "event":
 			at["shops"].append({"chosen": -1, "lines": []})
 		elif at["kind"] == "ranch":
-			at["shops"].append({"stock": _herd(rng), "rerolls": 0, "tech": []})
+			at["shops"].append({"stock": _herd(rng), "rerolls": 0, "tech": [], "special": ""})
 		else:
-			at["shops"].append({"stock": ["implant"] + _shuffled(Gear.ITEMS.keys().filter(func(item: String) -> bool: return item != "implant"), rng).slice(0, TECH_SHOP_ITEMS), "rerolls": 0,
-					"tech": _shuffled(_unowned_tech(), rng).slice(0, TECH_SHOP_TECH)})
+			var stock := ["implant"] + _shuffled(Gear.ITEMS.keys().filter(func(item: String) -> bool: return item != "implant"), rng).slice(0, TECH_SHOP_ITEMS)
+			at["shops"].append({"stock": stock, "rerolls": 0, "tech": _shuffled(_unowned_tech(), rng).slice(0, TECH_SHOP_TECH),
+					"special": _contraband(player, stock) if "black_market" in tech else ""})
+
+
+# What the black market sells a player: something the shop itself hasn't got.
+func _contraband(player: int, stock: Array) -> String:
+	var items := Gear.ITEMS.keys().filter(func(item: String) -> bool: return not item in stock and Gear.max_tier(item) >= SPECIAL_TIER)
+	return items[_shop_rng(player, 900).randi() % items.size()]
 
 
 # --- Scenes at mystery stops. In co-op each player chooses for their own army and gold, but
@@ -709,6 +790,16 @@ func can_fit(index: int, item: String) -> bool:
 	return item in shop()["stock"] and not is_maxed(index, item) and gold >= fit_price(index, item)
 
 
+# Gold to fit the black market's item, less the full price of the weapon it replaces.
+func special_price(index: int) -> int:
+	return SPECIAL_COST - Gear.refund(roster[index]["gear"], shop()["special"])
+
+
+func can_fit_special(index: int) -> bool:
+	var item: String = shop()["special"]
+	return item != "" and roster[index]["gear"].get(item, 0) < SPECIAL_TIER and gold >= special_price(index)
+
+
 func can_buy_tech(id: String) -> bool:
 	return id in shop()["tech"] and not id in tech and gold >= Tech.TYPES[id]["cost"]
 
@@ -726,7 +817,7 @@ func to_data() -> Dictionary:
 					marks.append([c, r, k, world[c][r][k]["done"]])
 	return {"version": SAVE_VERSION, "world": world_id, "seed": world_seed, "purses": purses, "marks": marks,
 			"continent": continent, "row": row, "lane": lane, "state": state, "lives": lives, "roster": roster, "tech": tech,
-			"spoils": spoils, "fights_won": fights_won, "won": won, "lost": lost,
+			"spoils": spoils, "eggs": eggs, "fights_won": fights_won, "won": won, "lost": lost,
 			"shops": stop()["shops"] if state == AT and stop().has("shops") else []}
 
 
@@ -736,7 +827,7 @@ static func from_data(data: Variant) -> Campaign:
 		return null
 	var kinds := {"world": TYPE_STRING, "seed": TYPE_INT, "purses": TYPE_ARRAY, "marks": TYPE_ARRAY, "continent": TYPE_INT, "row": TYPE_INT,
 			"lane": TYPE_INT, "state": TYPE_INT, "lives": TYPE_INT, "roster": TYPE_ARRAY, "tech": TYPE_ARRAY, "spoils": TYPE_ARRAY,
-			"fights_won": TYPE_INT, "won": TYPE_BOOL, "lost": TYPE_BOOL, "shops": TYPE_ARRAY}
+			"eggs": TYPE_ARRAY, "fights_won": TYPE_INT, "won": TYPE_BOOL, "lost": TYPE_BOOL, "shops": TYPE_ARRAY}
 	for key in kinds:
 		if typeof(data.get(key)) != kinds[key]:
 			return null
@@ -756,6 +847,10 @@ static func from_data(data: Variant) -> Campaign:
 		var known := Tech.TYPES.keys() + (Tech.CONDITIONS.keys() if key == "tech" else [])
 		if data[key].size() > known.size() or not data[key].all(func(id: Variant) -> bool: return id is String and id in known):
 			return null
+	if not data["eggs"].size() in [0, run.players] or not data["eggs"].all(func(ids: Variant) -> bool:
+			return ids is Array and ids.size() in [0, CLUTCH] and ids.all(func(id: Variant) -> bool: return id is String and Catalog.TYPES.has(id))):
+		return null
+	run.eggs = data["eggs"]
 	run.purses.assign(data["purses"])
 	run.roster.assign(data["roster"])
 	run.tech.assign(data["tech"])
@@ -801,7 +896,10 @@ func _is_shop(held: Variant) -> bool:
 		return held is Dictionary and held.get("chosen") is int and held["chosen"] >= -1 and held["chosen"] < scene()["options"].size() \
 				and held.get("lines") is Array and held["lines"].size() <= 8 \
 				and held["lines"].all(func(line: Variant) -> bool: return line is String and line.length() <= 200)
-	if not held is Dictionary or not held.get("stock") is Array or not held.get("tech") is Array or not held.get("rerolls") is int:
+	if not held is Dictionary or not held.get("stock") is Array or not held.get("tech") is Array or not held.get("rerolls") is int \
+			or not held.get("special") is String:
+		return false
+	if held["special"] != "" and (not Gear.ITEMS.has(held["special"]) or Gear.max_tier(held["special"]) < SPECIAL_TIER):
 		return false
 	var goods: Dictionary = Catalog.TYPES if stop()["kind"] == "ranch" else Gear.ITEMS
 	return held["stock"].size() <= 8 and held["tech"].size() <= 8 \
@@ -813,8 +911,10 @@ func _is_shop(held: Variant) -> bool:
 static func is_result(result: Dictionary) -> bool:
 	var fallen := func(list: Variant) -> bool: return list is Array and list.size() <= 24 and list.all(func(one: Variant) -> bool:
 		return one is Array and one.size() == 2 and one[0] is String and one[1] is int)
-	return result.get("victory") is bool and result.get("boss") is bool and result.get("gold") is int and result.get("continent") is String \
-			and fallen.call(result.get("wounded")) and fallen.call(result.get("dead"))
+	return result.get("victory") is bool and result.get("boss") is bool and result.get("gold") is int and result.get("salvage") is int and result.get("continent") is String \
+			and fallen.call(result.get("wounded")) and fallen.call(result.get("dead")) \
+			and result.get("hatched") is Array and result["hatched"].size() <= MAX_PLAYERS and result["hatched"].all(func(one: Variant) -> bool:
+				return one is Array and one.size() == 3 and one[0] is String and Catalog.TYPES.has(one[0]) and one[1] is int and one[2] is int)
 
 
 # Returns whether it worked.
@@ -878,11 +978,25 @@ static func load_save(path := SAVE) -> Campaign:
 
 
 # Version 2 had shorter continents, so its places mean nothing now. Keep the army, and start
-# the continent again. In version 3 everything cost and paid a tenth as much.
+# the continent again. In version 3 everything cost and paid a tenth as much. Version 4 had the
+# RETIRED upgrades, and no eggs to choose from or black market.
 static func _updated(data: Variant) -> Variant:
 	if data is Dictionary and data.get("version") is int and data["version"] == 2:
 		data.merge({"version": 3, "marks": [], "row": -1, "lane": 0, "state": WAITING, "shops": []}, true)
 	if data is Dictionary and data.get("version") is int and data["version"] == 3 and data.get("purses") is Array:
 		data["purses"] = data["purses"].map(func(n: Variant) -> Variant: return n * 10 if n is int else n)
 		data["version"] = 4
+	if data is Dictionary and data.get("version") is int and data["version"] == 4 and ["purses", "tech", "spoils", "shops"].all(func(key: String) -> bool: return data.get(key) is Array):
+		var swapped := func(ids: Variant) -> Variant: return ids.map(func(id: Variant) -> Variant: return RETIRED.get(id, id)) if ids is Array else ids
+		for id in RETIRED:
+			if id in data["tech"]:
+				data["tech"].erase(id)
+				data["purses"] = data["purses"].map(func(n: Variant) -> Variant: return n + RETIRED_GOLD if n is int else n)
+		data["spoils"] = swapped.call(data["spoils"])
+		for held in data["shops"]:
+			if held is Dictionary and held.has("stock"):
+				held["tech"] = swapped.call(held.get("tech"))
+				held["special"] = ""
+		data["eggs"] = []
+		data["version"] = 5
 	return data

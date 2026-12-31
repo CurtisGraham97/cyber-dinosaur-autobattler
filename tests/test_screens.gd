@@ -89,6 +89,7 @@ func _run() -> void:
 
 	await _bombs()
 	await _bones()
+	await _upgrades()
 
 	# Shops.
 	run.spoils.clear()
@@ -102,6 +103,7 @@ func _run() -> void:
 		run.roster.append(Campaign.new_dino("trex"))
 	run.roster[0]["wounded"] = true
 	run.roster[0]["gear"] = {"laser": 2, "shield": 1}
+	run.tech.append("black_market")
 	for kind in ["ranch", "tech", "event"]:
 		run.row = 0
 		run.lane = 0
@@ -115,6 +117,11 @@ func _run() -> void:
 			run.tech.append("weary")
 		battle.screen._on_chosen(run.world[0][0][0]["next"][0])
 		await _shot(kind)
+		if kind == "tech":
+			_expect(_words().contains("Black market"), "the black market is shown")
+			battle.screen._act({"type": "special", "index": 1})
+			_expect(run.shop()["special"] == "" and not _words().contains("Black market"), "until it is bought")
+			run.gold = 300
 		if kind == "event":
 			battle.screen._act({"type": "choose", "option": 1})
 			_expect(run.shop()["chosen"] == 1 and run.gold == 270, "a scene's choice is made")
@@ -134,6 +141,45 @@ func _run() -> void:
 	_expect(battle.phase == Battle.Phase.BATTLE, "retreat asks first")
 	battle._on_map_pressed()
 	_expect(battle.phase == Battle.Phase.MAP and run.lives == 2, "retreat costs a life")
+
+	# An egg hatches, with room for it and without.
+	run.row = -1
+	run.world[0][0][0]["objective"] = "rescue"
+	run.travel(0)
+	battle.screen.show_result(run.finish_fight(true, []))
+	_expect(_words().contains("joins you!"), "the result says which dino joins")
+	await _shot("hatched")
+	run.row = -1
+	run.travel(0)
+	while run.army().size() < Campaign.ARMY_LIMIT[1]:
+		run.roster.append(Campaign.new_dino("compy"))
+	battle.screen.show_result(run.finish_fight(true, []))
+	_expect(_words().contains("Your army is full"), "or what is paid for it")
+	await _shot("hatched_full")
+
+	# With a Hatchery there is a choice.
+	for full in [true, false]:
+		while not full and run.army().size() > 5:
+			run.roster.pop_back()
+		run.tech.append_array(["hatchery", "salvage"] if full else [])
+		run.row = -1
+		run.travel(0)
+		battle.screen.show_result(run.finish_fight(true, [], 2))
+		_expect(_words().contains("The eggs are hatching!") and _words().contains("salvaged"), "the result says there are eggs")
+		battle.screen._resume(run)
+		_expect(_words().contains("The eggs hatch"), "coming back goes to the eggs")
+		await _shot("eggs_full" if full else "eggs")
+		var size := run.army().size()
+		(battle.screen.find_children("*", "Button", true, false).filter(func(b: Button) -> bool: return b.is_visible_in_tree() and b.text.begins_with("Take"))[1] as Button).pressed.emit()
+		_expect(run.army().size() == size + int(not full) and not battle.screen._has_eggs() and battle.screen._map_page.visible, "then back to the map")
+
+	# What a boss offers, and every upgrade's picture and text.
+	for i in ceili(Tech.TYPES.size() / 3.0):
+		run.continent = 1
+		run.spoils.assign(Tech.TYPES.keys().slice(i * 3, i * 3 + 3))
+		battle.screen._show_spoils({})
+		await _shot("spoils_%d" % i)
+	run.spoils.clear()
 
 	# Winning, losing, and online play taking over from the title.
 	run.won = true
@@ -193,6 +239,10 @@ func _settle() -> void:
 
 
 # The host's own view of an online game, without a connection.
+func _words() -> String:
+	return " ".join(battle.screen.find_children("*", "Label", true, false).map(func(l: Label) -> String: return l.text))
+
+
 func _test_online() -> void:
 	battle.screen.show_title()
 	var session := NetSession.new()
@@ -278,6 +328,49 @@ func _bombs() -> void:
 		elif game.active == i:
 			battle._command({"type": "end", "unit": i})
 			await _settle()
+	battle._clear_mission()
+	battle.phase = Battle.Phase.MAP
+	battle.screen.run = old
+	battle.screen.show_map()
+
+
+# What the upgrades do in battle, played with their animations, sped up.
+func _upgrades() -> void:
+	var run := Campaign.begin(["battery"], 11, "gondra")
+	run.saves = false
+	run.world[0][0][0]["objective"] = "defend"
+	run.tech.assign(Tech.TYPES.keys())
+	run.roster.assign(["trex", "trike", "ankylo", "raptor", "compy", "dilo"].map(func(id: String) -> Dictionary: return Campaign.new_dino(id)))
+	run.travel(0)
+	var old := battle.screen.run
+	battle.screen.run = run
+	battle._start_mission(run)
+	battle._on_fight_pressed()
+	await _settle()
+	var game := battle.mission
+	battle.instant = false
+	Engine.time_scale = 12.0
+	var foe := game.living(1)[0].index
+	for events in [
+		[{"type": "alert", "unit": 5}], [{"type": "shaken", "unit": 0, "caught": [foe]}], [{"type": "cowed", "unit": 0, "caught": [foe]}],
+		[{"type": "trampled", "unit": 0, "hits": [[foe, 5.0, false]]}], [{"type": "burst", "unit": 4, "hits": [[3, 5.0, false], [foe, 5.0, false]]}],
+	]:
+		await battle._play(events)
+		_expect(battle.status_label.text != "", "%s is explained" % events[0]["type"])
+		await _shot("upgrade_%s" % events[0]["type"])
+	_expect(not battle.units[4].figure.visible, "nothing is left after a reactor goes")
+	for f in game.fighters:
+		f.watching = f.side == 0
+		f.plates = f.index == 1
+		f.scared = f.side == 1
+		f.marked = f.side == 1
+	for i in [1, 0, foe]:
+		battle.chosen = -1
+		battle.inspected = i
+		battle._update_stat_card()
+		await _shot("upgrade_card_%d" % i)
+	battle.instant = true
+	Engine.time_scale = 1.0
 	battle._clear_mission()
 	battle.phase = Battle.Phase.MAP
 	battle.screen.run = old

@@ -27,7 +27,9 @@ func _test_models() -> void:
 			_expect(ResourceLoader.exists(Effects.MODEL % ("muzzle_" + item)), "%s flashes" % item)
 	var ids := ["trail", "shot_bomb", "blast_dust", "blast_bomb", "blast_kamikaze"]
 	for kind in Effects.SHOTS:
-		ids.append_array(["shot_" + kind, "blast_" + kind])
+		ids.append("blast_" + kind)
+		if not Effects.SHOTS[kind].has("beam"):
+			ids.append("shot_" + kind)
 		for list in ["volleys", "size", "blast"]:
 			_expect(Effects.SHOTS[kind][list].size() == Gear.MAX_TIER, "%s has a %s for every tier" % [kind, list])
 	for id: String in ids:
@@ -74,6 +76,10 @@ func _test_shots() -> void:
 		await board.effects.shoot(dilo, target, hit)
 		for item in ["laser", "rockets", "shredder", "plasma"]:
 			var armed := _unit("trex", Vector2i(12, 13), 0, {item: 3})
+			if Effects.SHOTS[item].has("charge"):
+				board.effects.charge(armed)
+				# Whoever is charging may go away halfway through.
+				await create_timer(Effects.SHOTS[item]["charge"] if hit else 0.2).timeout
 			await board.effects.shoot(armed, target, hit)
 			armed.figure.free()
 			armed.free()

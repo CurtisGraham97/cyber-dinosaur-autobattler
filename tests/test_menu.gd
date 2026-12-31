@@ -254,6 +254,10 @@ func _test_tab() -> void:
 	run.state = Campaign.WAITING
 	battle.screen.show_map()
 	battle.screen._on_chosen(0)
+	battle.selected = battle.roster[1]
+	battle._update_ui()
+	_escape()
+	_expect(battle.selected.is_empty() and not battle.units[1].selected and not battle.menu.is_open(), "Escape lets go of a dino while placing them")
 	battle.instant = true
 	battle._on_fight_pressed()
 	await _settle()
@@ -278,10 +282,11 @@ func _test_tab() -> void:
 	_tab()
 	_expect(battle.chosen == 2, "and so is a dead one")
 	battle.game.fighters[0].hp = 1.0
-	_escape()
+	battle.menu.toggle()
 	_tab()
 	_expect(battle.chosen == 2, "nothing is picked under the menu")
 	_escape()
+	_expect(battle.chosen == 2 and not battle.menu.is_open(), "closing the menu keeps the dino picked")
 	battle.busy = true
 	_tab()
 	_expect(battle.chosen == 2, "or while something is happening")
@@ -289,7 +294,27 @@ func _test_tab() -> void:
 	battle.game.active = 2
 	_tab()
 	_expect(battle.chosen == 2 and battle.status_label.text.begins_with("Finish with"), "a dino that has started has to finish")
+	_escape()
+	_expect(battle.chosen == 2 and battle.menu.is_open(), "so Escape can only open the menu")
+	_escape()
 	battle.game.active = -1
+
+	# Escape lets go of things before it opens the menu.
+	battle.aiming = true
+	_escape()
+	_expect(battle.chosen == 2 and not battle.aiming and not battle.menu.is_open(), "Escape stops aiming")
+	battle._inspect(battle.game.living(1)[0].index)
+	_escape()
+	_expect(battle.chosen == -1 and battle.inspected == -1 and not battle.menu.is_open(), "then lets go of the dino, and of one being looked at")
+	_expect(not battle.units.any(func(unit: Unit) -> bool: return unit.selected) and battle.status_label.text.begins_with("Your turn"), "and shows it")
+	_escape()
+	_expect(battle.menu.is_open(), "then opens the menu")
+	_escape()
+	battle.busy = true
+	battle._inspect(battle.game.living(1)[0].index)
+	_escape()
+	_expect(battle.inspected == -1 and not battle.menu.is_open(), "an enemy can be let go of in its own turn")
+	battle.busy = false
 	battle._go_to_title()
 	_tab()
 	_expect(battle.phase == Battle.Phase.MAP, "the title takes no notice")

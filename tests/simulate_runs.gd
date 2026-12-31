@@ -36,6 +36,8 @@ func _play(run: Campaign, no_lose: bool) -> void:
 	while not run.won and not run.lost:
 		if not run.spoils.is_empty():
 			run.take_spoils(run.spoils.pick_random())
+		for player in run.eggs.size():
+			run.hatch(player, randi() % 2)
 		var row: Array = run.rows_here()[run.row + 1]
 		var options := run.choices()
 		var shops := options.filter(func(n: int) -> bool: return row[n]["kind"] in ["ranch", "tech"])
@@ -75,6 +77,9 @@ func _visit_ranch(run: Campaign) -> void:
 func _visit_tech(run: Campaign) -> void:
 	for id in run.shop()["tech"]:
 		run.act(run.me, {"type": "tech", "id": id})
+	for k in run.army().size():
+		if not run.shop()["special"] in ["", "bomb"] and Gear.refund(run.roster[run.army()[k]]["gear"], run.shop()["special"]) == 0:
+			run.act(run.me, {"type": "special", "index": k})
 	for attempt in 60:
 		if run.army().is_empty():
 			return
@@ -96,7 +101,10 @@ func _fight(run: Campaign, no_lose: bool) -> void:
 	var placed := game.deploy(run.make_wave(), run.depth(), stop["seed"])
 	var taken := {}
 	for dino in run.roster:
-		dino["hex"] = game.free_hex(Vector2i(randi_range(3, Terrain.PLAYER_COLS.y), Terrain.MIDDLE.y + randi_range(-6, 6)), Terrain.PLAYER_COLS, dino["id"], taken)
+		var wanted := Vector2i(randi_range(3, Terrain.PLAYER_COLS.y), Terrain.MIDDLE.y + randi_range(-6, 6))
+		if stop["objective"] == "defend":
+			wanted = game.sites[0] + Vector2i(randi_range(-3, 3), randi_range(-3, 3))
+		dino["hex"] = game.free_hex_where(wanted, func(hex: Vector2i) -> bool: return land.in_zone(hex, 0), dino["id"], taken)
 		taken[dino["hex"]] = true
 		var f := Fighter.new(dino, 0)
 		Tech.apply(run.tech, f)
@@ -121,4 +129,4 @@ func _fight(run: Campaign, no_lose: bool) -> void:
 		run.lives = 99
 		if fallen.size() == run.roster.size():
 			fallen = []
-	run.finish_fight(game.winner == 0 or (no_lose and stop["kind"] == "boss"), fallen)
+	run.finish_fight(game.winner == 0 or (no_lose and stop["kind"] == "boss"), fallen, game.wrecks())

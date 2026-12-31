@@ -55,6 +55,8 @@ func receive(side: int, message: Dictionary) -> void:
 			# Someone who has left the shop can still change their mind and buy.
 			if stage in ["shop", "event"]:
 				_send_run(NOTHING if run.act(side, message["action"]) else side)
+			elif stage == "map" and message["action"].get("type") is String and message["action"]["type"] == "hatch":
+				_send_run(NOTHING if run.hatch(side, message["action"].get("index")) else side)
 		"done":
 			if stage in ["shop", "event"] and run.can_leave(side):
 				_ready[side] = true
@@ -221,7 +223,7 @@ func _apply(command: Dictionary) -> void:
 
 func _finish() -> void:
 	var fallen := range(run.roster.size()).filter(func(i: int) -> bool: return not game.fighters[i].alive())
-	var result := run.finish_fight(game.winner == 0, fallen)
+	var result := run.finish_fight(game.winner == 0, fallen, game.wrecks())
 	game = null
 	_open_map(result)
 

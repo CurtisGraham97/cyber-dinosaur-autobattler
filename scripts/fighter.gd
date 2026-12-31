@@ -68,6 +68,22 @@ var blinded := 0
 var rest := 0
 # Once dead: nothing is left of its body, so it can't be devoured.
 var eaten := false
+# The army upgrades with rules in battle that it has, by id; see Tech.apply. What follows is for them.
+var perks := []
+# Extra hexes it can still move this activation, for a kill.
+var extra := 0
+# How often packs have hit it this turn, and whether a titan has trampled it.
+var hounded := 0
+var trampled := false
+# Until its next go: harder to hit, after a hit and run; or ready to shoot at whoever comes into range.
+var elusive := false
+var watching := false
+# The next hit does half damage.
+var plates := false
+# Less likely to hit until the end of its next activation, for fear of a titan.
+var scared := false
+# A shot has marked it for the next melee attack.
+var marked := false
 # The leader in a boss fight.
 var boss := false
 # Which player commands it in co-op; ANYONE for the convoy.
@@ -160,7 +176,7 @@ func action() -> String:
 
 # Whether another dino's ability has left it worse off.
 func is_shaken() -> bool:
-	return stunned or slowed or blinded > 0
+	return stunned or slowed or scared or blinded > 0
 
 
 func alive() -> bool:

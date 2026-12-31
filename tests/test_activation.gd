@@ -143,7 +143,26 @@ func _test_cycling() -> void:
 	_expect(game.side == 1 and not game.fighters[5].ready and game.fighters[6].ready, "part-way round carries over")
 	_expect(_stage(five, two, 1, "defend").cycles == [false, true], "missions let the computer")
 	game = _stage(five, two)
-	_expect(_order(game) == ["0:0", "1:5", "0:1", "1:6", "0:2", "0:3", "0:4"], "but not a battle between players")
+	_expect(_order(game) == ["0:0", "1:5", "0:1", "1:6", "0:2", "1:5", "0:3", "1:6", "0:4"] and game.side == 1, "and so does either player against another")
+	game = _stage(two, five)
+	_expect(_order(game) == ["0:0", "1:2", "0:1", "1:3", "0:0", "1:4", "0:1", "1:5", "0:0", "1:6"], "whoever has the smaller army")
+	# With three sides, all go round until the biggest army has been.
+	var three := Match.new(game.terrain, 1, 3)
+	for entry in [[0, 1], [1, 2], [2, 4]]:
+		for i in entry[1]:
+			three.add(Fighter.new({"id": "raptor", "hex": Vector2i(3 + 8 * entry[0], 8 + i), "gear": {}}, entry[0]))
+	three.start()
+	_expect(_order(three) == ["0:0", "1:1", "2:3", "0:0", "1:2", "2:4", "0:0", "1:1", "2:5", "0:0", "1:2", "2:6"] and three.turn == 2 and three.side == 1, "three sides stay in step")
+	var follower := Match.new(game.terrain, 1, 3)
+	for f in three.fighters:
+		follower.add(Fighter.new({"id": "raptor", "hex": f.hex, "gear": {}}, f.side))
+	for i in 5:
+		three.apply(three.timeout_command(), three.side)
+	var state: Dictionary = bytes_to_var(var_to_bytes(three.to_state()))
+	_expect(true in state["lapped"] and follower.load_state(state) and _order(follower) == _order(three), "which a copy can follow part-way")
+	for bad: Variant in [-1, [], [true, false], [0, 0, 0]]:
+		state["lapped"] = bad
+		_expect(not follower.load_state(state), "lapped %s is refused" % [bad])
 	game = _stage(two, five, 1, "defend")
 	_expect(_order(game) == ["0:0", "1:2", "0:1", "1:3", "1:4", "1:5", "1:6"], "nor the player: they wait")
 	game = _stage(five.slice(0, 2), two, 1, "defend")

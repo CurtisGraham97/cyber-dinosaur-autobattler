@@ -85,6 +85,9 @@ static var _all := {}
 var map_seed := 0
 # How many starting places it has.
 var players := 2
+# Where each side may deploy, as sets of hexes, when it isn't at the ends of the map. A Mission
+# sets this.
+var zones := []
 # How it looks; see biome.gd. It changes nothing else.
 var biome := Biome.DEFAULT
 var cells := {}
@@ -139,6 +142,8 @@ func muster(seat: int) -> Vector2i:
 
 # Whether an army that starts in a place may deploy on a hex, if it is any good to stand on.
 func in_zone(hex: Vector2i, seat: int) -> bool:
+	if not zones.is_empty():
+		return zones[seat].has(hex)
 	if players == 2:
 		var cols: Vector2i = [PLAYER_COLS, ENEMY_COLS][seat]
 		return hex.x >= cols.x and hex.x <= cols.y
@@ -173,6 +178,7 @@ func images(hex: Vector2i) -> Array:
 func generate(p_seed: int, p_players := 2) -> void:
 	map_seed = p_seed
 	players = p_players
+	zones = []
 	for attempt in MAX_ATTEMPTS:
 		if players == 2:
 			_build(p_seed + attempt * 7919)
@@ -212,6 +218,7 @@ func load_bytes(bytes: PackedByteArray, p_players := 2) -> bool:
 		if bytes[all.find(hex) * 2] == NOTHING:
 			players = before
 			return false
+	zones = []
 	cells.clear()
 	heights.clear()
 	lanes.clear()

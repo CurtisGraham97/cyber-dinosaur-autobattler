@@ -33,7 +33,7 @@ func bot_choose() -> Array[Dictionary]:
 		return Ai.choose(self)
 	var out: Array[Dictionary] = []
 	for f in living(0):
-		if not f.ready:
+		if not can_start(f):
 			continue
 		# Work the objective, run the egg home and drive the convoy before fighting.
 		var spots := reachable(f)

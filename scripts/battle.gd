@@ -187,7 +187,7 @@ func _build_ui() -> void:
 	panel_hint.position = Vector2(24, 646)
 	panel_hint.theme = Rig.theme()
 
-	var camera_label := Rig.label(ui, "W A S D: move the view    Q E: turn it    Scroll wheel: zoom    Tab: next dino    Esc: menu", 13, Rig.SOFT)
+	var camera_label := Rig.label(ui, "W A S D: move the view    Q E: turn it    Scroll wheel: zoom    Tab: next dino    Esc: unselect / menu", 13, Rig.SOFT)
 	camera_label.theme = Rig.theme()
 	camera_label.position = Vector2(20, 570)
 	# The map is behind it.
@@ -205,7 +205,7 @@ func _build_ui() -> void:
 		b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		b.expand_icon = true
 		b.add_theme_constant_override("line_spacing", -8)
-		b.tooltip_text = "\n".join([Catalog.get_type(id)["info"], Catalog.matchup(id)]).strip_edges()
+		b.tooltip_text = "\n".join([Catalog.get_type(id)["info"], Catalog.class_line(id)]).strip_edges()
 		army_buttons[id] = b
 
 	interact_button = _place_button(ui, Rect2(1010, 538, 252, 50), func() -> void: _command({"type": "interact", "unit": chosen}), true)
@@ -255,6 +255,7 @@ func _build_ui() -> void:
 	lobby.session_started.connect(_on_session_started)
 	screen.help_requested.connect(func() -> void: menu.open_help())
 	menu.guide.portraits = screen.portraits
+	menu.before_opening = _unselect
 	add_child(menu)
 	menu.toggled.connect(_on_menu_toggled)
 	menu.save_asked.connect(func() -> void: menu.say("Saved." if _save() else "It couldn't be saved. Is the disk full?"))
@@ -282,10 +283,8 @@ func _place_button(ui: Node, rect: Rect2, action: Callable, primary := false) ->
 func _can_deploy(hex: Vector2i, id: String) -> bool:
 	if mission != null and (mission.obstacles.has(hex) or wave.any(func(entry: Dictionary) -> bool: return entry["hex"] == hex)):
 		return false
-	if coop:
-		var rows := Mission.rows_for(me, run.players)
-		if hex.y < rows.x or hex.y > rows.y:
-			return false
+	if coop and not mission.can_start_at(hex, me, run.players):
+		return false
 	return terrain.in_zone(hex, my_seat) and terrain.can_stand(hex, Catalog.tags(id))
 
 
@@ -366,6 +365,8 @@ func _show_hex_info(mouse: Vector2) -> void:
 		var edge := game.edge_share(f, game.fighters[i], shooting)
 		if edge > 1.0:
 			hex_label.text += ".  %s: %d%% more damage" % ["Crush" if "titan" in f.tags else "Swarm", roundi((edge - 1.0) * 100.0)]
+		for boost in game.boosts(f, game.fighters[i], shooting):
+			hex_label.text += ".  %s: %d%% more damage" % boost
 		var back := game.thorns(f, game.fighters[i], shooting, true)
 		if back > 0.0:
 			hex_label.text += ".  Spikes: %d%% comes back" % roundi(back * 100.0)
@@ -609,8 +610,9 @@ func _resume_fight(held: Dictionary) -> bool:
 func _open_mission(dice_seed: int) -> void:
 	var stop := run.stop()
 	terrain.biome = run.land().get("biome", Biome.DEFAULT)
-	board.build(terrain)
+	# First, as it decides where to deploy.
 	mission = Mission.new(terrain, dice_seed, stop["objective"])
+	board.build(terrain)
 	wave = mission.deploy(run.make_wave(), run.depth(), stop["seed"])
 	roster = run.roster.duplicate()
 	# In co-op the host has already done this.
@@ -825,6 +827,29 @@ func _choose(i: int) -> void:
 	if chosen != -1:
 		_watch(units[chosen])
 	_show_options()
+
+
+# Let go of whatever is selected, or just stop aiming. Returns false if there was nothing to let
+# go of. A dino that has started its activation stays selected, as it has to finish.
+func _unselect() -> bool:
+	if phase == Phase.PREP and drag_index == -1 and not selected.is_empty():
+		selected = {}
+		_update_ui()
+		return true
+	if phase != Phase.BATTLE:
+		return false
+	var picked := chosen != -1 and not busy and game.active == -1
+	if not aiming and inspected == -1 and not picked:
+		return false
+	if picked and not aiming:
+		chosen = -1
+	aiming = false
+	inspected = -1
+	if busy:
+		_mark_selected()
+	else:
+		_show_options()
+	return true
 
 
 # Pick the next of the player's dinos that has yet to act, or with -1, the one before.
@@ -1136,7 +1161,7 @@ func _play(events: Array) -> void:
 	for event in events:
 		if _leaving:
 			return
-		if event["type"] in ["moved", "attacked", "bombed", "bristled", "healed", "devoured", "pounced", "spat"]:
+		if event["type"] in ["moved", "attacked", "bombed", "bristled", "healed", "devoured", "pounced", "spat", "alert", "trampled", "shaken", "cowed", "burst"]:
 			var f := units[event["unit"]].fighter
 			if f.alive():
 				board.spotlight([f.hex], _player_color(f.side, f.owner))
@@ -1160,6 +1185,25 @@ func _play(events: Array) -> void:
 				await _play_pounce(units[event["unit"]], event["path"])
 			"spat":
 				await _play_spit(units[event["unit"]], units[event["target"]], event["caught"])
+			"alert":
+				status_label.text = "%s was waiting for that." % units[event["unit"]].fighter.display_name
+				units[event["unit"]].float_text("Overwatch!", Rig.GOLD)
+				Sound.play("alert")
+				await _wait(PAUSE)
+			"trampled":
+				status_label.text = "%s tramples %s." % [units[event["unit"]].fighter.display_name, _list_names(event["hits"].map(func(hit: Array) -> int: return hit[0]))]
+				await _play_hits(event["hits"])
+			"shaken":
+				status_label.text = "The ground shakes: %s slowed." % _list_names(event["caught"], true)
+				if not instant:
+					board.pulse(units[event["unit"]].figure.position, 1.5 * Hex.WIDTH, Color(1.0, 0.75, 0.3, 0.8))
+				await _play_dread(event["caught"], "Slowed")
+			"cowed":
+				status_label.text = "%s roars over its kill: %s frightened." % [units[event["unit"]].fighter.display_name, _list_names(event["caught"], true)]
+				Sound.roar(units[event["unit"]].fighter)
+				await _play_dread(event["caught"], "Frightened")
+			"burst":
+				await _play_burst(units[event["unit"]], event["hits"])
 			"withdrew":
 				await _play_withdrawal(event)
 			"arrived":
@@ -1215,12 +1259,20 @@ func _play_attack(u: Unit, target: Unit, event: Dictionary) -> void:
 	status_label.text = "%s %s %s: needs %d or less, rolls %d. %s" % [u.fighter.display_name, "shoots at" if event["ranged"] else "strikes", target.fighter.display_name,
 			event["chance"], event["roll"], "Hit for %d!" % roundi(event["damage"]) if event["hit"] else "Miss."]
 	var shoots: bool = event["ranged"] and u.fighter.weapon != ""
+	# Some guns gather power first, and kick as they let it go.
+	var charge: float = Effects.SHOTS[u.fighter.weapon].get("charge", 0.0) if shoots else 0.0
+	if charge > 0.0:
+		Sound.launch(u.fighter)
+		if not instant:
+			board.effects.charge(u)
+		await _wait(charge - u.figure.length_of("shoot") * 0.3)
 	var clip := u.figure.play("shoot" if shoots else "attack")
 	Sound.attack(u.fighter, event["ranged"])
 	# When the blow lands; see the clip timings in docs/dino_asset_spec.md.
 	await _wait(clip * (0.3 if shoots else 0.5) if clip > 0.0 else 0.15)
 	if event["ranged"]:
-		Sound.launch(u.fighter)
+		if charge == 0.0:
+			Sound.launch(u.fighter)
 		if not instant:
 			await board.effects.shoot(u, target, event["hit"])
 	Sound.blow(u.fighter, target.fighter, target.shown, event)
@@ -1236,7 +1288,7 @@ func _play_attack(u: Unit, target: Unit, event: Dictionary) -> void:
 	for hit in event["splash"]:
 		_show_hurt(units[hit[0]], hit[1], hit[2])
 	if not event["splash"].is_empty():
-		status_label.text += " The %s catches %d more." % ["blast" if event["ranged"] else "tail", event["splash"].size()]
+		status_label.text += " %d more %s hurt." % [event["splash"].size(), "is" if event["splash"].size() == 1 else "are"]
 	for i in event["missed"]:
 		units[i].float_text("Miss", Color.WHITE)
 	await _bury([[target.fighter.index, 0.0, event["killed"]], [u.fighter.index, 0.0, event["fell"]]] + event["splash"])
@@ -1334,6 +1386,40 @@ func _play_bomb(u: Unit, event: Dictionary) -> void:
 	await _bury(event["hits"])
 
 
+# Damage that comes without an attack.
+func _play_hits(hits: Array) -> void:
+	if not hits.is_empty():
+		Sound.play("hit_flesh", -3.0)
+	for hit in hits:
+		_show_hurt(units[hit[0]], hit[1], hit[2])
+	await _bury(hits)
+
+
+# Something bad comes over some dinos.
+func _play_dread(caught: Array, word: String) -> void:
+	for i in caught:
+		units[i].float_text(word, Rig.RED)
+	await _wait(PAUSE)
+
+
+# An overclocked dino's reactor goes up after it has died.
+func _play_burst(u: Unit, hits: Array) -> void:
+	status_label.text = "%s's reactor explodes!" % u.fighter.display_name
+	u.figure.visible = false
+	Sound.play("bomb", -5.0)
+	board.effects.blast("kamikaze", u.figure.position, 5.0)
+	for hit in hits:
+		_show_hurt(units[hit[0]], hit[1], hit[2])
+	await _bury(hits)
+
+
+# "Raptor", or "Raptor and Compy are" with a verb on the end.
+func _list_names(indexes: Array, verb := false) -> String:
+	var names := indexes.map(func(i: int) -> String: return units[i].fighter.display_name)
+	var text: String = names[0] if names.size() == 1 else "%s and %s" % [", ".join(names.slice(0, -1)), names[-1]]
+	return text if not verb else text + (" is" if names.size() == 1 else " are")
+
+
 # Leave a pool of blood where a dino died.
 func _bleed(u: Unit, time := BLEED_TIME) -> void:
 	if u.fighter.type_id != "convoy":
@@ -1348,6 +1434,8 @@ func _show_hurt(u: Unit, damage: float, killed: bool, extra := "") -> void:
 	if not instant:
 		u.figure.flash()
 		u.figure.play("death" if killed else "hit")
+		if killed and u.fighter.type_id == "convoy":
+			board.effects.blast("kamikaze", u.figure.position, 5.5)
 
 
 # Let some hits sink in, then leave only the bones of the dead, which stay for the battle.
@@ -1808,7 +1896,7 @@ func _end_mission() -> void:
 	for i in roster.size():
 		if not game.fighters[i].alive():
 			fallen.append(i)
-	var result := run.finish_fight(game.winner == 0, fallen)
+	var result := run.finish_fight(game.winner == 0, fallen, mission.wrecks())
 	Sound.play("win" if game.winner == 0 else "lose")
 	_clear_mission()
 	phase = Phase.MAP

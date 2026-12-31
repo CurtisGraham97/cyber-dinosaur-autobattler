@@ -22,13 +22,24 @@ const COOP_SPLIT := 12  # The first player's last row.
 const ENEMY_START_COLS := Vector2i(17, 26)
 const BOSS_PLACE := Vector2i(22, 13)
 const CONVOY_GROWTH := 0.12
-# Turns on which reinforcements arrive, in equal groups.
+# Turns on which reinforcements arrive, in equal groups. If there are too few for them all, the
+# first in the list come first.
 const ARRIVAL_TURNS := [3, 5]
+const SIEGE_TURNS := [2, 4, 3, 5]
+# When defending, you start this many steps from the post, or further if there are fewer places
+# than this for each player. The enemy lands a few steps outside that, within a band.
+const CAMP := 3
+const CAMP_ROOM := 14
+const SIEGE_GAP := 4
+const SIEGE_BAND := 2
+# How far apart the enemy tries to land each time, and how many it takes to start on two sides.
+const SIEGE_SPREAD := 8
+const SIEGE_SPLIT := 4
 # Where each objective is wanted, as (column, row). They move to the nearest good ground.
 # Demolition has a site in each outer lane, and every lane has an uplink.
 const PLACES := {
 	"demolition": [Vector2i(19, 5), Vector2i(19, 21)],
-	"defend": [Vector2i(8, 13)],
+	"defend": [Terrain.MIDDLE],
 	"escort": [Vector2i(3, 13)],
 	"uplink": [Vector2i(13, 4), Vector2i(13, 13), Vector2i(13, 22)],
 	"rescue": [Vector2i(20, 13)],
@@ -53,6 +64,11 @@ var carrier: Fighter
 var egg := Terrain.MIDDLE
 # Turn -> wave entries still to arrive.
 var arrivals := {}
+# When defending: turn -> where they land, how many steps every hex is from the post, and how
+# many the camp reaches.
+var landings := {}
+var _steps := {}
+var _camp := 0
 
 
 func _init(p_terrain: Terrain, dice_seed: int, p_objective: String) -> void:
@@ -65,11 +81,62 @@ func _init(p_terrain: Terrain, dice_seed: int, p_objective: String) -> void:
 		sites.append(_good_ground(wanted))
 		planted.append(false)
 		holders.append(NOBODY)
+	terrain.zones = []
+	if objective == "defend":
+		_make_camp()
 	if objective == "rescue":
 		egg = sites[0]
 	if objective in ["demolition", "rescue"]:
 		for hex in sites:
 			obstacles[hex] = true
+
+
+# Defending starts around the post, with the enemy on every side.
+func _make_camp() -> void:
+	_steps = {sites[0]: 0}
+	var edge: Array[Vector2i] = [sites[0]]
+	while not edge.is_empty():
+		var next: Array[Vector2i] = []
+		for hex in edge:
+			for n in Hex.neighbours(hex):
+				if terrain.cells.has(n) and not terrain.cut_off.has(n) and terrain.can_step(hex, n, []) \
+						and _steps[hex] + terrain.move_cost(n, []) < _steps.get(n, 999):
+					_steps[n] = _steps[hex] + terrain.move_cost(n, [])
+					next.append(n)
+		edge = next
+	_camp = CAMP
+	while range(2).any(func(player: int) -> bool: return _steps.keys().filter(func(hex: Vector2i) -> bool:
+			return _steps[hex] <= _camp and terrain.is_open(hex) and _in_half(hex, player)).size() < CAMP_ROOM) and _camp < Terrain.COLS:
+		_camp += 1
+	var camp := {}
+	for hex in _steps:
+		if _steps[hex] <= _camp:
+			camp[hex] = true
+	terrain.zones = [camp, {}]
+
+
+# Whether the enemy may land on a hex when it lays siege.
+func _is_outside(hex: Vector2i) -> bool:
+	return _steps.get(hex, 0) >= _camp + SIEGE_GAP
+
+
+# Somewhere for a group to land: near the camp, and well away from the last one.
+func _pick_landing(last: Vector2i, rng: RandomNumberGenerator) -> Vector2i:
+	var near := _steps.keys().filter(func(hex: Vector2i) -> bool: return terrain.is_open(hex) and _is_outside(hex) and _steps[hex] < _camp + SIEGE_GAP + SIEGE_BAND)
+	if near.is_empty():
+		return Vector2i(ENEMY_START_COLS.x, Terrain.MIDDLE.y)
+	var away := near.filter(func(hex: Vector2i) -> bool: return Hex.distance(hex, last) >= SIEGE_SPREAD) if last != NOWHERE else near
+	return away[rng.randi() % away.size()] if not away.is_empty() else near[rng.randi() % near.size()]
+
+
+func _arrival_turns() -> Array:
+	return SIEGE_TURNS if objective == "defend" else ARRIVAL_TURNS
+
+
+# The next group to land in a siege as {turn, hex, count}, or empty.
+func next_landing() -> Dictionary:
+	var turns := arrivals.keys().filter(func(when: int) -> bool: return landings.has(when))
+	return {} if turns.is_empty() else {"turn": turns.min(), "hex": landings[turns.min()], "count": arrivals[turns.min()].size()}
 
 
 # The nearest dry, open hex with room around it.
@@ -98,24 +165,38 @@ func deploy(wave: Array[Dictionary], depth: int, placing_seed: int) -> Array[Dic
 	var taken := {}
 	var ground := terrain.cells.keys().filter(func(hex: Vector2i) -> bool: return hex.x >= ENEMY_START_COLS.x and hex.x <= ENEMY_START_COLS.y)
 	var posts: Array = sites if objective in ["demolition", "rescue"] else []
+	var allowed := func(hex: Vector2i) -> bool: return hex.x >= ENEMY_START_COLS.x and hex.x <= ENEMY_START_COLS.y
+	var fronts: Array[Vector2i] = []
+	if objective == "defend":
+		allowed = _is_outside
+		var early := wave.filter(func(entry: Dictionary) -> bool: return not entry.get("late", false)).size()
+		for i in 2 if early >= SIEGE_SPLIT else 1:
+			fronts.append(_pick_landing(NOWHERE if fronts.is_empty() else fronts[-1], rng))
 	for entry in wave:
 		if entry.get("late", false):
 			late.append(entry)
 			continue
-		var wanted: Vector2i = ground[rng.randi() % ground.size()]
+		var wanted: Vector2i = ground[rng.randi() % ground.size()] if fronts.is_empty() else fronts[placed.size() % fronts.size()]
 		if entry.get("boss", false):
 			wanted = BOSS_PLACE
 		elif placed.size() < GUARDS and not posts.is_empty():
 			entry["guard"] = true
 			wanted = posts[placed.size() % posts.size()]
-		entry["hex"] = free_hex(wanted, ENEMY_START_COLS, entry["id"], taken)
+		entry["hex"] = free_hex_where(wanted, allowed, entry["id"], taken)
 		taken[entry["hex"]] = true
 		placed.append(entry)
 	var number := 0
+	var turns := _arrival_turns()
 	for entry in late:
-		var when: int = ARRIVAL_TURNS[number % ARRIVAL_TURNS.size()]
+		var when: int = turns[number % turns.size()]
 		arrivals[when] = arrivals.get(when, []) + [entry]
 		number += 1
+	if objective == "defend":
+		var last: Vector2i = NOWHERE if fronts.is_empty() else fronts[-1]
+		for when in range(1, turn_limit + 1):
+			if arrivals.has(when):
+				last = _pick_landing(last, rng)
+				landings[when] = last
 	if objective == "escort":
 		placed.append({"id": "convoy", "hex": sites[0], "gear": {}, "power": 1.0 + CONVOY_GROWTH * depth, "side": 0, "owner": Fighter.ANYONE})
 	return placed
@@ -128,13 +209,26 @@ static func rows_for(player: int, players: int) -> Vector2i:
 	return Vector2i(0, COOP_SPLIT) if player == 0 else Vector2i(COOP_SPLIT + 1, Terrain.ROWS - 1)
 
 
-# Put the players' dinos where they stood last time, or as near as the ground allows.
+# Whether a player's dinos may start on a hex, if they can stand there.
+func can_start_at(hex: Vector2i, player: int, players: int) -> bool:
+	return terrain.in_zone(hex, 0) and (players == 1 or _in_half(hex, player))
+
+
+func _in_half(hex: Vector2i, player: int) -> bool:
+	if objective == "defend":
+		return hex.y <= sites[0].y if player == 0 else hex.y > sites[0].y
+	var rows := rows_for(player, 2)
+	return hex.y >= rows.x and hex.y <= rows.y
+
+
+# Put the players' dinos where they stood last time, or as near as the ground allows. To defend,
+# they gather round the post.
 func seat(roster: Array[Dictionary], placed: Array[Dictionary], players: int) -> void:
 	var taken := {}
 	for entry in placed:
 		taken[entry["hex"]] = true
 	for entry in roster:
-		entry["hex"] = free_hex(entry["hex"], Terrain.PLAYER_COLS, entry["id"], taken, rows_for(entry["owner"], players))
+		entry["hex"] = free_hex_where(sites[0] if objective == "defend" else entry["hex"], can_start_at.bind(entry["owner"], players), entry["id"], taken)
 		taken[entry["hex"]] = true
 
 
@@ -150,22 +244,25 @@ func can_seat(dinos: Array, hexes: Array, placed: Array[Dictionary], players: in
 		var hex: Variant = hexes[i]
 		if not hex is Vector2i or not terrain.cells.has(hex) or taken.has(hex) or obstacles.has(hex):
 			return false
-		var rows := rows_for(dinos[i]["owner"], players)
-		if hex.x < Terrain.PLAYER_COLS.x or hex.x > Terrain.PLAYER_COLS.y or hex.y < rows.x or hex.y > rows.y \
-				or not terrain.can_stand(hex, Catalog.tags(dinos[i]["id"])):
+		if not can_start_at(hex, dinos[i]["owner"], players) or not terrain.can_stand(hex, Catalog.tags(dinos[i]["id"])):
 			return false
 		taken[hex] = true
 	return true
 
 
-# The free hex closest to `wanted` that suits a dino, within a range of columns and rows.
+# The free hex closest to `wanted` that suits a dino, within a range of columns.
+func free_hex(wanted: Vector2i, cols: Vector2i, id: String, taken: Dictionary) -> Vector2i:
+	return free_hex_where(wanted, func(hex: Vector2i) -> bool: return hex.x >= cols.x and hex.x <= cols.y, id, taken)
+
+
+# The same, out of the hexes that are `allowed`.
 # Dinos that water slows down are kept out of it.
-func free_hex(wanted: Vector2i, cols: Vector2i, id: String, taken: Dictionary, rows := Vector2i(0, Terrain.ROWS - 1)) -> Vector2i:
+func free_hex_where(wanted: Vector2i, allowed: Callable, id: String, taken: Dictionary) -> Vector2i:
 	var tags := Catalog.tags(id)
 	var best := wanted
 	var best_d := INF
 	for hex: Vector2i in terrain.cells:
-		if hex.x < cols.x or hex.x > cols.y or hex.y < rows.x or hex.y > rows.y or taken.has(hex) or obstacles.has(hex) or (hex in sites and objective == "escort"):
+		if taken.has(hex) or obstacles.has(hex) or (hex in sites and objective == "escort") or not allowed.call(hex):
 			continue
 		if not terrain.can_stand(hex, tags) or terrain.move_cost(hex, tags) > 1:
 			continue
@@ -201,7 +298,7 @@ func load_state(state: Dictionary) -> bool:
 	var now: Variant = state.get("turn")
 	if not now is int:
 		return false
-	for when in ARRIVAL_TURNS:
+	for when in range(1, turn_limit + 1):
 		if when <= now and arrivals.has(when):
 			for entry in arrivals[when]:
 				entry["hex"] = Terrain.MIDDLE
@@ -399,11 +496,15 @@ func _time_up() -> int:
 func _arrive(entry: Dictionary, events: Array[Dictionary]) -> void:
 	# From the enemy's edge, spread out by how many are already in play.
 	var wanted := Vector2i(Terrain.COLS - 1, Terrain.MIDDLE.y - 6 + (fighters.size() * 4 + 1) % 13)
+	# In a siege, where the marker is.
+	var landing: Vector2i = landings.get(turn + 1, NOWHERE)
+	if landing != NOWHERE:
+		wanted = landing
 	var tags := Catalog.tags(entry["id"])
 	var best := Vector2i(-1, -1)
 	var best_d := INF
 	for hex: Vector2i in terrain.cells:
-		if not terrain.can_stand(hex, tags) or obstacles.has(hex) or fighter_at(hex) != null:
+		if not terrain.can_stand(hex, tags) or obstacles.has(hex) or fighter_at(hex) != null or landing != NOWHERE and not _is_outside(hex):
 			continue
 		var d := Hex.center(hex).distance_squared_to(Hex.center(wanted))
 		if d < best_d:
@@ -454,7 +555,12 @@ func target_value(target: Fighter) -> float:
 	return 2.0 if target == carrier or target.boss else 1.0
 
 
-# --- For the screen
+# --- For the screen, and for what comes of the fight
+
+# How many enemies with attachments have been destroyed.
+func wrecks() -> int:
+	return fighters.filter(func(f: Fighter) -> bool: return f.side == 1 and not f.alive() and not f.gear.is_empty()).size()
+
 
 # How the objective is going.
 func progress() -> String:
@@ -462,7 +568,8 @@ func progress() -> String:
 		"demolition":
 			return "Reactors destroyed: %d of %d" % [planted.count(true), planted.size()]
 		"defend":
-			return "Breaches: %d of %d" % [breaches, BREACHES]
+			var next := next_landing()
+			return "Breaches: %d of %d" % [breaches, BREACHES] + ("" if next.is_empty() else ". Next landing: %d on turn %d" % [next["count"], next["turn"]])
 		"escort":
 			return "Convoy: %d hexes to go" % maxi(EXIT_COL - convoy.hex.x, 0) if convoy != null else ""
 		"uplink":

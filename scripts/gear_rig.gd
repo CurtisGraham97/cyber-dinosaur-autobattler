@@ -39,7 +39,7 @@ const ROCKETS := 0.85
 # Space between a gun and the body, and how far tanks move down for guns, by length.
 const GAP := 0.012
 const TANK_DROP := 0.03
-# Gear marks where it is drawn with this, so a dino's see-through copy leaves it alone.
+# Dinos and gear mark where they are drawn with this, so a dino's see-through copy leaves them alone.
 const STENCIL := 1
 
 
@@ -61,6 +61,8 @@ static func attach(model: Node3D, id: String, gear: Dictionary) -> float:
 	follower.bone_name = BONE
 	# Undo the bone's own axes at rest, so gear faces the way the model does.
 	var rest := skeleton.get_bone_global_rest(bone)
+	# Where the skeleton will put it, for anyone measuring the gear before then.
+	follower.transform = rest
 	var node: Node3D = skeleton
 	while node != model:
 		rest = node.transform * rest
@@ -95,7 +97,7 @@ static func attach(model: Node3D, id: String, gear: Dictionary) -> float:
 	return top
 
 
-# Every dino shares these materials, so this only has work to do the first time.
+# Dinos of a kind share these materials, so this only has work to do the first time.
 static func _mark(scene: Node3D) -> void:
 	for part: MeshInstance3D in scene.find_children("*", "MeshInstance3D", true, false):
 		for i in part.mesh.get_surface_count():

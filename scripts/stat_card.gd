@@ -10,7 +10,7 @@ const LAYERS := {
 }
 const TAGS := {
 	"small": "Can enter trees", "aquatic": "Not slowed by water",
-	"flying": "Flies over trees, water and cliffs", "unarmed": "Can't attack",
+	"unarmed": "Can't attack",
 }
 
 # Takes the pictures.
@@ -32,7 +32,8 @@ func show_unit(u: Unit, whose: String, floating := false) -> void:
 		return
 	var f := u.fighter
 	var now := [f.type_id, f.display_name, f.side, whose, u.shown.duplicate(), f.max_shield, f.max_armour, f.max_hp, f.attack, f.shot_power, f.shot_range,
-			f.accuracy, f.evasion, f.move_total(), f.used, f.bristling, f.gear.duplicate(), f.stunned, f.armed, floating, f.slowed, f.blinded, f.rest]
+			f.accuracy, f.evasion, f.move_total(), f.used, f.bristling, f.gear.duplicate(), f.stunned, f.armed, floating, f.slowed, f.blinded, f.rest,
+			f.extra, f.watching, f.elusive, f.scared, f.marked, f.plates, f.perks]
 	if now == _showing:
 		return
 	_showing = now
@@ -53,7 +54,7 @@ func show_unit(u: Unit, whose: String, floating := false) -> void:
 		if f.shot_range > 0:
 			_add_attack(chips, "Ranged, %d hexes" % f.shot_range, f, true)
 	Rig.chip(chips, "Evasion", "%d%%" % f.evasion)
-	Rig.chip(chips, "Move", "%d" % f.move_total() if f.used == 0 else "%d of %d" % [maxi(f.move_total() - f.used, 0), f.move_total()])
+	Rig.chip(chips, "Move", "%d" % f.move_total() if f.used == 0 else "%d of %d" % [maxi(f.move_total() + f.extra - f.used, 0), f.move_total() + f.extra])
 	_add_notes(row, f)
 	tooltip_text = "%s: %s" % [Ability.TYPES[f.type_id]["name"], Ability.info(f.type_id, f.gear.has("implant"))] if Ability.TYPES.has(f.type_id) else ""
 	if Ability.TYPES.has(f.type_id):
@@ -61,6 +62,8 @@ func show_unit(u: Unit, whose: String, floating := false) -> void:
 			tooltip_text += "\n%s: %s" % extra
 	if Catalog.group(f.type_id) != "":
 		tooltip_text += "\n%s. %s" % [Catalog.matchup(f.type_id), Catalog.matchup_how(f.type_id)]
+	for id: String in f.perks:
+		tooltip_text += "\n%s: %s" % [Tech.TYPES[id]["name"], Tech.TYPES[id]["info"]]
 	# Shrink to fit.
 	reset_size.call_deferred()
 
@@ -105,7 +108,20 @@ func _add_notes(row: Container, f: Fighter) -> void:
 		Rig.heading(column, "Stunned: misses its next go", 16, Color("ffe633"))
 	if f.bristling:
 		Rig.heading(column, "Bristling", 16, Rig.GOLD)
+	var good := []
+	if f.watching:
+		good.append("On overwatch")
+	if f.elusive:
+		good.append("Got clear: %d%% harder to hit" % Tech.NUMBERS["elusive"])
+	if f.plates:
+		good.append("Plates ready")
+	if not good.is_empty():
+		Rig.wrapped(column, ", ".join(good), 13, Rig.CYAN)
 	var harm := []
+	if f.scared:
+		harm.append("Frightened: -%d%%" % Tech.NUMBERS["apex"])
+	if f.marked:
+		harm.append("Marked for melee")
 	if f.blinded > 0:
 		harm.append("Blinded: -%d%%" % f.blinded)
 	if f.slowed:
@@ -125,8 +141,8 @@ func _add_notes(row: Container, f: Fighter) -> void:
 			.map(func(item: String) -> String: return Gear.title(item, f.gear[item], f.type_id))
 	if not fitted.is_empty():
 		Rig.wrapped(column, ", ".join(fitted), 13, Rig.CYAN)
-	if Catalog.group(f.type_id) != "":
-		Rig.wrapped(column, Catalog.matchup(f.type_id), 13)
+	if Catalog.class_line(f.type_id) != "":
+		Rig.wrapped(column, Catalog.class_line(f.type_id), 13)
 	for tag in f.tags:
 		if TAGS.has(tag):
 			Rig.wrapped(column, TAGS[tag], 13)

@@ -117,7 +117,8 @@ func build(p_terrain: Terrain, zone_sides := [0, 1]) -> void:
 
 	for seat in terrain.players:
 		var hexes := terrain.cells.keys().filter(func(hex: Vector2i) -> bool: return terrain.in_zone(hex, seat) and not terrain.cut_off.has(hex))
-		_zones.add_child(rings(hexes, Color(Unit.side_color(zone_sides[seat]), 0.55), 0.88, 0.95, 0.08))
+		if not hexes.is_empty():
+			_zones.add_child(rings(hexes, Color(Unit.side_color(zone_sides[seat]), 0.55), 0.88, 0.95, 0.08))
 	_fit_camera()
 
 

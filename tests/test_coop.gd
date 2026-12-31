@@ -61,7 +61,10 @@ func _run() -> void:
 
 	# Enough to get past the first boss.
 	_host_game().run.lives = 9
+	# Every upgrade, so that all they do has to be sent.
+	_host_game().run.tech.assign(Tech.TYPES.keys().filter(func(id: String) -> bool: return id != "blood_money"))
 	_move_to_scene(_host_game())
+	await _eggs()
 	for stop in stops:
 		if _host_game().run.lost:
 			break
@@ -143,6 +146,12 @@ func _travel(number: int) -> void:
 		for b in games:
 			b.screen._vote(1)
 		await _until(func() -> bool: return game.run.spoils.is_empty(), "players agree on a boss's upgrade")
+	# The Hatchery's choice after a rescue.
+	for i in game.run.eggs.size():
+		if not game.run.eggs[i].is_empty():
+			await _until(func() -> bool: return games[i].run.eggs == game.run.eggs, "the eggs are shown")
+			games[i].screen.told.emit({"type": "act", "action": {"type": "hatch", "index": 0}})
+			await _until(func() -> bool: return game.run.eggs[i].is_empty(), "a dino is chosen")
 	var row: Array = game.run.rows_here()[game.run.row + 1]
 	var lanes := game.run.choices()
 	var shops := lanes.filter(func(n: int) -> bool: return row[n]["kind"] in ["ranch", "tech"])
@@ -180,6 +189,30 @@ func _shop() -> void:
 	_expect(game.stage == "shop", "both have to be done")
 	games[GUEST].screen.told.emit({"type": "done"})
 	await _until(func() -> bool: return game.stage == "map", "then they leave")
+
+
+# Both choose a dino that hatched before the run goes on.
+func _eggs() -> void:
+	var game := _host_game()
+	var before := game.run.to_data().duplicate(true)
+	game.run.eggs = [["raptor", "dilo"], ["compy", "trike"]]
+	game._send_run()
+	await _until(func() -> bool: return _all(func(b: Battle) -> bool: return b.screen._has_eggs()), "both see their eggs")
+	await _shot("coop_eggs")
+	_guest_sends({"type": "act", "action": {"type": "hatch", "index": 5}})
+	_guest_sends({"type": "act", "action": {"type": "hatch"}})
+	_guest_sends({"type": "act", "action": {}})
+	_guest_sends({"type": "act", "action": {"type": "hatch", "index": 1}})
+	await _until(func() -> bool: return _all(func(b: Battle) -> bool: return b.run.eggs.size() == 2 and b.run.eggs[GUEST].is_empty()), "the guest chooses")
+	_expect(games[GUEST].run.roster[-1]["id"] == "trike" and games[GUEST].run.roster[-1]["owner"] == GUEST, "and it joins")
+	_expect(game.run.choices().is_empty() and games[HOST].screen._has_eggs() and not games[GUEST].screen._has_eggs(), "the host still has to choose")
+	games[HOST].screen.told.emit({"type": "act", "action": {"type": "hatch", "index": 0}})
+	await _until(func() -> bool: return _all(func(b: Battle) -> bool: return b.run.eggs.all(func(ids: Array) -> bool: return ids.is_empty())), "then both go on")
+	_expect(game.run.roster[-1]["id"] == "raptor" and game.run.roster[-1]["owner"] == HOST and not game.run.choices().is_empty(), "with what they chose")
+	# As it was.
+	game.run = Campaign.from_data(before)
+	game._send_run()
+	await _wait(0.3)
 
 
 # Swap the world for one where the second stop turns out to be the wreck.

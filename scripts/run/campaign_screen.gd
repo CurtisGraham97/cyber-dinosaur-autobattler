@@ -235,6 +235,8 @@ func _resume(saved: Campaign) -> void:
 	at_title = false
 	if not run.spoils.is_empty():
 		_show_spoils({})
+	elif _has_eggs():
+		_show_eggs()
 	elif run.state == Campaign.AT:
 		_visit()
 	else:
@@ -277,6 +279,8 @@ func show_shared(p_run: Campaign, message: Dictionary, me: int, names: Array) ->
 		_show_shop()
 	elif not _result.is_empty() or not run.spoils.is_empty() or run.won or run.lost:
 		show_result(_result)
+	elif _has_eggs():
+		_show_eggs()
 	else:
 		show_map()
 
@@ -321,6 +325,8 @@ func _set_hint(text: String) -> void:
 		_hint.text = "%s: choose your next stop. Hover over a stop to see what it holds." % run.land()["name"]
 	elif _picks[_me] != CoopGame.NOTHING:
 		_hint.text = "Waiting for %s to choose the same stop. You can change your mind." % _names[1 - _me]
+	elif not run.eggs.is_empty() and not run.eggs[1 - _me].is_empty():
+		_hint.text = "Waiting for %s to choose a dino from the eggs." % _names[1 - _me]
 	else:
 		_hint.text = "%s: agree on your next stop with %s. You go when you both choose the same one." % [run.land()["name"], _names[1 - _me]]
 	# Shrink to fit the text.
@@ -420,15 +426,18 @@ func _show_tech() -> void:
 		var tray := Rig.tray(right)
 		tray.custom_minimum_size.y = 122
 		tray.add_child(row)
-		Rig.picture(row, portraits.item_texture(id), Vector2(84, 100))
+		# The button goes under the picture, to leave room for a long text.
+		var left_side := VBoxContainer.new()
+		left_side.add_theme_constant_override("separation", 2)
+		row.add_child(left_side)
+		Rig.picture(left_side, portraits.item_texture(id), Vector2(96, 70)).size_flags_vertical = SIZE_EXPAND_FILL
 		var about := VBoxContainer.new()
 		about.size_flags_horizontal = SIZE_EXPAND_FILL
 		about.add_theme_constant_override("separation", 2)
 		row.add_child(about)
 		Rig.heading(about, Tech.TYPES[id]["name"], 21)
 		Rig.wrapped(about, Tech.TYPES[id]["info"], 14)
-		Rig.space(about)
-		Rig.button(about, "Owned" if id in run.tech else "Buy %dg" % Tech.TYPES[id]["cost"], _act.bind({"type": "tech", "id": id}), true, not run.can_buy_tech(id))
+		Rig.button(left_side, "Owned" if id in run.tech else "Buy %dg" % Tech.TYPES[id]["cost"], _act.bind({"type": "tech", "id": id}), true, not run.can_buy_tech(id))
 	if run.shop()["tech"].is_empty():
 		Rig.wrapped(right, "You own every upgrade.", 16)
 	Rig.band(_page, Rect2(0, FOOTER, 1280, 720 - FOOTER), true)
@@ -520,38 +529,75 @@ func _show_picked(card: Container, dino: Dictionary) -> void:
 		Rig.heading(row, stat[1], 20, Rig.RED if stat[0] == "Flesh" and dino["wounded"] else Rig.GOLD)
 
 
+# What the black market has, priced the same way. There is only one of it.
+func _list_special(card: Container, i: int) -> void:
+	var item: String = run.shop()["special"]
+	var dino := run.roster[i]
+	var row := _item_row(card, item, Campaign.SPECIAL_TIER, dino["id"])
+	var about: Container = row.get_child(1)
+	var price := run.special_price(i)
+	Rig.wrapped(about, "Black market, one only: straight to tier II" + _swap_text(dino, item), 13, Rig.GOLD)
+	var has: bool = dino["gear"].get(item, 0) >= Campaign.SPECIAL_TIER
+	_fit_button(row, "Has it" if has else "Fit %dg" % price if price >= 0 else "Fit, get %dg" % -price, {"type": "special", "index": _picked}, run.can_fit_special(i))
+
+
+# A picture of an attachment and its name, with room for more beside and below.
+func _item_row(card: Container, item: String, tier: int, id: String) -> HBoxContainer:
+	var tray := Rig.tray(card, 3.0)
+	tray.size_flags_vertical = SIZE_EXPAND_FILL if card.get_parent() is ScrollContainer else SIZE_FILL
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	tray.add_child(row)
+	Rig.picture(row, portraits.item_texture(item, tier), Vector2(92, 46))
+	var about := VBoxContainer.new()
+	about.size_flags_horizontal = SIZE_EXPAND_FILL
+	about.alignment = BoxContainer.ALIGNMENT_CENTER
+	about.add_theme_constant_override("separation", 0)
+	row.add_child(about)
+	Rig.heading(about, Gear.title(item, tier, id), 21)
+	return row
+
+
+# Which weapon an attachment would replace, if any.
+func _swap_text(dino: Dictionary, item: String) -> String:
+	var old := Gear.weapon(dino["gear"])
+	return ". Replaces %s %s" % [Gear.ITEMS[old]["name"], Gear.NUMERALS[dino["gear"][old]]] if Gear.is_weapon(item) and old not in ["", item] else ""
+
+
+func _fit_button(row: Container, text: String, action: Dictionary, can: bool) -> void:
+	var fit := Rig.button(row, text, _act.bind(action), true, not can)
+	fit.custom_minimum_size.x = 116
+	fit.size_flags_vertical = SIZE_SHRINK_CENTER
+
+
 # The attachments on sale, priced for the dino at place `i` in the roster.
 func _list_items(card: Container, i: int) -> void:
 	var dino := run.roster[i]
 	Rig.heading(card, "Attachments for %s" % Catalog.get_type(dino["id"])["name"], 27)
+	if run.shop()["special"] != "":
+		_list_special(card, i)
+	# The black market's row can leave too little room for the rest.
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	card.add_child(scroll)
+	card = VBoxContainer.new()
+	card.size_flags_horizontal = SIZE_EXPAND_FILL
+	card.size_flags_vertical = SIZE_EXPAND_FILL
+	card.add_theme_constant_override("separation", 4)
+	scroll.add_child(card)
 	for item in run.shop()["stock"]:
 		var info: Dictionary = Gear.ITEMS[item]
 		var tier: int = dino["gear"].get(item, 0)
-		var tray := Rig.tray(card, 3.0)
-		tray.size_flags_vertical = SIZE_EXPAND_FILL
-		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 10)
-		tray.add_child(row)
-		Rig.picture(row, portraits.item_texture(item, mini(tier + 1, Gear.max_tier(item))), Vector2(92, 46))
-		var about := VBoxContainer.new()
-		about.size_flags_horizontal = SIZE_EXPAND_FILL
-		about.alignment = BoxContainer.ALIGNMENT_CENTER
-		about.add_theme_constant_override("separation", 0)
-		row.add_child(about)
-		Rig.heading(about, Gear.title(item, mini(tier + 1, Gear.max_tier(item)), dino["id"]), 21)
+		var row := _item_row(card, item, mini(tier + 1, Gear.max_tier(item)), dino["id"])
 		var detail := Ability.gain(dino["id"]) if item == "implant" else "Ranged attack: %d damage, best vs %s, range\u00a0%d" % [roundi(Gear.shot_damage(item, mini(tier + 1, Gear.MAX_TIER), dino["id"], Catalog.get_type(dino["id"])["attack"])), info["good_vs"], info["range"]] if Gear.is_weapon(item) \
 				else Gear.bomb_info(mini(tier + 1, Gear.MAX_TIER), Catalog.tags(dino["id"])) if item == "bomb" else "+%d %s" % [info["amount"][mini(tier, 2)], item]
 		if info.has("splash"):
 			detail += ". Half damage to enemies beside the target"
-		var old := Gear.weapon(dino["gear"])
-		if Gear.is_weapon(item) and old not in ["", item]:
-			detail += ". Replaces %s %s" % [Gear.ITEMS[old]["name"], Gear.NUMERALS[dino["gear"][old]]]
-		Rig.wrapped(about, detail, 13)
+		Rig.wrapped(row.get_child(1), detail + _swap_text(dino, item), 13)
 		var price := run.fit_price(i, item)
-		var fit := Rig.button(row, "Maxed" if run.is_maxed(i, item) else "Fit %dg" % price if price >= 0 else "Fit, get %dg" % -price,
-				_act.bind({"type": "fit", "index": _picked, "item": item}), true, not run.can_fit(i, item))
-		fit.custom_minimum_size.x = 116
-		fit.size_flags_vertical = SIZE_SHRINK_CENTER
+		_fit_button(row, "Maxed" if run.is_maxed(i, item) else "Fit %dg" % price if price >= 0 else "Fit, get %dg" % -price,
+				{"type": "fit", "index": _picked, "item": item}, run.can_fit(i, item))
 
 
 # After a fight.
@@ -563,20 +609,56 @@ func show_result(result: Dictionary) -> void:
 		_show_spoils(result)
 	else:
 		_open(_page)
-		var column := _result_plate(result["victory"])
+		# Show off a dino that has just joined.
+		var joined: Array = result["hatched"].filter(func(one: Array) -> bool: return one[1] == run.me and one[2] == 0)
+		var column := _result_plate(result["victory"], "" if joined.is_empty() else joined[0][0])
 		_describe_result(column, result)
 		Rig.space(column)
-		_result_button(column, "Back to the map", func() -> void:
+		_result_button(column, "Back to the map" if not _has_eggs() else "See the eggs", func() -> void:
 			_result = {}
-			show_map(), true)
+			if _has_eggs():
+				_show_eggs()
+			else:
+				show_map(), true)
 
 
-# The plate for how things went. A dino of the winning side stands beside it.
-func _result_plate(victory: bool) -> VBoxContainer:
+# Whether this player still has to choose what hatches.
+func _has_eggs() -> bool:
+	return not run.eggs.is_empty() and not run.eggs[run.me].is_empty()
+
+
+# The Hatchery's choice of dinos from a rescued clutch.
+func _show_eggs() -> void:
+	_open(_page)
+	Rig.backdrop(_page)
+	var full: bool = run.army().size() >= Campaign.ARMY_LIMIT[run.players]
+	Rig.heading(_page, "The eggs hatch", 76, Rig.INK).position = Vector2(44, 24)
+	Rig.label(_page, "Your army is full, so you get gold for the one you choose." if full else "Choose the one that joins you.", 20, Rig.INK).position = Vector2(48, 124)
+	for i in run.eggs[run.me].size():
+		var id: String = run.eggs[run.me][i]
+		var card := Rig.plate(_page, Rect2(44.0 + 605.0 * i, 176, 587, 500), 22.0)
+		Rig.screen(card, portraits.dino_texture({"id": id, "gear": {}}, Vector2i(960, 520)), 200).size_flags_vertical = SIZE_EXPAND_FILL
+		Rig.heading(card, Catalog.get_type(id)["name"], 40)
+		if Catalog.class_line(id) != "":
+			Rig.wrapped(card, Catalog.class_line(id), 15, Rig.CYAN)
+		Rig.wrapped(card, Catalog.get_type(id)["info"], 16, Rig.TEXT)
+		_result_button(card, "Take %d gold" % Catalog.cost(id) if full else "Take %s" % Catalog.get_type(id)["name"], func() -> void:
+			if not _coop:
+				run.hatch(0, i)
+				show_map()
+			elif not _asked:
+				_asked = true
+				told.emit({"type": "act", "action": {"type": "hatch", "index": i}}), true)
+
+
+# The plate for how things went. A dino of the winning side stands beside it, or the one given.
+func _result_plate(victory: bool, newcomer := "") -> VBoxContainer:
 	Rig.backdrop(_page, not victory)
 	var own := run.army()
 	if not victory:
 		_show_star(run.land()["boss"][0], WorldAtlas.BOSS_GEAR[run.continent])
+	elif newcomer != "":
+		_show_star(newcomer, {})
 	elif not own.is_empty():
 		var star := run.roster[own[0]]
 		for i in own:
@@ -608,6 +690,18 @@ func _describe_result(column: Container, result: Dictionary) -> void:
 
 func _describe_losses(column: Container, result: Dictionary) -> void:
 	Rig.heading(column, "+%d gold" % result["gold"], 34, Rig.GOLD)
+	if result["salvage"] > 0:
+		Rig.wrapped(column, "%d of it from salvaged attachments." % result["salvage"], 17)
+	if _has_eggs():
+		Rig.heading(column, "The eggs are hatching!", 28, Rig.CYAN)
+	for one: Array in result["hatched"]:
+		var dino_name: String = Catalog.get_type(one[0])["name"]
+		if one[1] != run.me:
+			Rig.wrapped(column, "%s's egg: %s." % [_names[one[1]], dino_name], 17)
+		elif one[2] == 0:
+			Rig.heading(column, "The egg hatches: %s joins you!" % dino_name, 28, Rig.CYAN)
+		else:
+			Rig.wrapped(column, "The egg hatches: %s. Your army is full, so you get %d gold for it." % [dino_name, one[2]], 17, Rig.CYAN)
 	if not result["victory"]:
 		Rig.wrapped(column, "Lives left: %d.%s" % [run.lives, " The boss still has to be beaten to go on." if result["boss"] and not run.lost else ""], 17)
 	if not result["wounded"].is_empty():
@@ -801,7 +895,7 @@ func _short_gear(dino: Dictionary) -> String:
 
 
 func _gear_text(dino: Dictionary) -> String:
-	var lines := [Catalog.get_type(dino["id"])["info"]] + ([] if Catalog.group(dino["id"]) == "" else ["%s. %s" % [Catalog.matchup(dino["id"]), Catalog.matchup_how(dino["id"])]]) + ["%s: %s" % [Ability.TYPES[dino["id"]]["name"], Ability.info(dino["id"], dino["gear"].has("implant"))]]
+	var lines := [Catalog.get_type(dino["id"])["info"]] + ([] if Catalog.class_line(dino["id"]) == "" else [("%s. %s" % [Catalog.class_line(dino["id"]), Catalog.matchup_how(dino["id"])]).strip_edges()]) + ["%s: %s" % [Ability.TYPES[dino["id"]]["name"], Ability.info(dino["id"], dino["gear"].has("implant"))]]
 	for item in dino["gear"]:
 		lines.append(Gear.title(item, dino["gear"][item], dino["id"]))
 	if dino["wounded"]:

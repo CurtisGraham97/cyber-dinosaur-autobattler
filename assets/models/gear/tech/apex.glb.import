@@ -3,13 +3,13 @@
 importer="scene"
 importer_version=1
 type="PackedScene"
-uid="uid://cm701sphfygtw"
-path="res://.godot/imported/camouflage.glb-8a0300ef20c72226ad189273b9cd5854.scn"
+uid="uid://b0asm2fjmrq8p"
+path="res://.godot/imported/apex.glb-41d810d94eb020f6f61ea186a1471fee.scn"
 
 [deps]
 
-source_file="res://assets/models/gear/tech/camouflage.glb"
-dest_files=["res://.godot/imported/camouflage.glb-8a0300ef20c72226ad189273b9cd5854.scn"]
+source_file="res://assets/models/gear/tech/apex.glb"
+dest_files=["res://.godot/imported/apex.glb-41d810d94eb020f6f61ea186a1471fee.scn"]
 
 [params]
 

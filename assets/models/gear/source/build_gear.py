@@ -590,26 +590,6 @@ def plinth(glow=True):
     return p
 
 
-def targeting():
-    p = plinth()
-    for k in range(3):
-        a = math.tau * k / 3
-        p.rod((math.cos(a) * .27, math.sin(a) * .27, .08), (0, 0, .42), .030, STEEL, sides=6)
-    p.ball((0, 0, .60), .20, STEEL)
-    p.lathe((.10, 0, .60), (.34, 0, .60), [(0, .16), (.75, .14), (1, .165)], DARK, sides=10, bevel=.012)
-    p.rod((.325, 0, .60), (.35, 0, .60), .125, "#ffffff", LIT, 10)
-    p.rod((.34, 0, .60), (.36, 0, .60), .050, "#ffffff", CORE, 8)
-    # The sight it projects
-    p.ring((.52, 0, .60), (1, 0, 0), .30, .020, "#ffffff", LIT, 20)
-    for k in range(4):
-        a = math.tau * k / 4
-        d = Vector((0, math.cos(a), math.sin(a)))
-        p.rod(Vector((.52, 0, .60)) + d * .18, Vector((.52, 0, .60)) + d * .40, .020, "#ffffff", CORE, 6)
-    p.rod((-.08, .10, .74), (-.12, .13, 1.02), .012, LIGHT, sides=5)
-    p.ball((-.12, .13, 1.03), .030, "#ffffff", LIT, 6)
-    return p
-
-
 def servos():
     p = plinth()
     hip, knee, ankle, toe = Vector((-.10, 0, .98)), Vector((.17, 0, .62)), Vector((-.17, 0, .32)), Vector((.02, 0, .13))
@@ -693,46 +673,6 @@ def barrier():
     return p
 
 
-DINO = """
-...............####.
-..............######
-..............######
-..............####..
-#............####...
-##..........####....
-.###......######....
-..############.#....
-....##########......
-......#######.......
-......###.##........
-......##...#........
-.......#...##.......
-......##....#.......
-......###...##......
-"""
-
-
-def camouflage():
-    p = plinth()
-    rows = DINO.strip().split("\n")
-    s = .058
-    # A raptor fading out from the tail: solid hide, then loose glowing sparks
-    for j, row in enumerate(rows):
-        for i, mark in enumerate(row):
-            if mark != "#":
-                continue
-            at = Vector(((i - 9.5) * s, 0, .13 + (len(rows) - 1 - j) * s))
-            noise = (i * 7 + j * 13 + i * j * 3) % 10
-            solid = i + noise * .35 > 9.5
-            if solid:
-                colour = ("#4c6b3c", "#4c6b3c", "#26352b", "#8d9a5a")[(i // 2 + j // 2 * 3 + i * j) % 4]
-                p.box(at, (s, s * 2.6, s), colour, bevel=0)
-            elif noise % 3 != 1:
-                k = .45 + .04 * i
-                p.box(at, (s * k, s * k * 2, s * k), mat=LIT if noise % 2 else CORE, bevel=0)
-    return p
-
-
 def medbay():
     p = plinth()
     p.box((0, 0, .36), (.62, .56, .50), WHITE, bevel=.05)
@@ -774,8 +714,359 @@ def bonds():
     return p
 
 
-TECH = {targeting: "#ff4d4d", servos: "#ffb02e", claws: "#58f0ff", hide: "#57ff9a", barrier: "#3fa9ff", camouflage: "#36f2c8",
-        medbay: "#43f07a", bonds: "#2fbf6a"}
+def drop(p, at, r, tall, mat=LIT):
+    """A falling drop, round below and drawn out to a point."""
+    at = Vector(at)
+    p.lathe(at, at + Vector((0, 0, tall)), [(0, 0), (.04, r * .45), (.14, r * .82), (.28, r), (.42, r * .92), (.62, r * .55), (.82, r * .2), (1, 0)],
+            "#ffffff", mat, 12)
+
+
+def fang(p, a, b, r, colour=BONE, mat=SOLID, bend=(0, 0, 0), sides=8):
+    """A tooth from its root to its tip, bent on the way."""
+    a, b = Vector(a), Vector(b)
+    m = a.lerp(b, .5) + Vector(bend)
+    p.lathe(a, m, [(0, r), (1, r * .72)], colour, mat, sides)
+    p.lathe(m, b, [(0, r * .72), (.6, r * .36), (1, 0)], colour, mat, sides)
+
+
+def foot(p, at, s, colour=STEEL):
+    """A titan's three-toed foot on its shin, seen from in front."""
+    at = Vector(at)
+    p.lathe(at + Vector((0, 0, .16 * s)), at + Vector((-.10 * s, 0, .78 * s)), [(0, .20 * s), (.3, .15 * s), (1, .19 * s)], colour, sides=8, bevel=.014)
+    p.rod(at + Vector((-.07 * s, 0, .52 * s)), at + Vector((-.08 * s, 0, .60 * s)), .21 * s, ORANGE, sides=8, bevel=.01)
+    for y in (-.62, 0, .62):
+        d = Vector((math.cos(y), math.sin(y), 0))
+        p.lathe(at + d * .02 + Vector((0, 0, .13 * s)), at + d * .34 * s + Vector((0, 0, .08 * s)), [(0, .13 * s), (.7, .11 * s), (1, .08 * s)], DARK, sides=8)
+        fang(p, at + d * .33 * s + Vector((0, 0, .08 * s)), at + d * .53 * s + Vector((0, 0, .02 * s)), .065 * s)
+
+
+def blood_scent():
+    p = plinth()
+    drop(p, (.06, 0, .22), .25, .80)
+    p.capsule((.27, .10, .40), (.25, .13, .52), .028, "#ffffff", CORE, 6)
+    # Claw marks behind it, and splashes around
+    for k in range(3):
+        y = (k - 1) * .24
+        fang(p, (-.20, y - .14, 1.02), (-.20, y + .10, .20), .050, LIGHT)
+    for x, y, r in ((.20, .27, .07), (.12, -.30, .09), (.33, -.10, .05)):
+        p.lathe((x, y, .085), (x, y, .115), [(0, r), (1, r * .7)], "#ffffff", LIT, 8)
+    return p
+
+
+def frenzy():
+    p = plinth()
+    # Jaws snapping shut on something bright
+    for up in (1, -1):
+        z = .60 + .27 * up
+        p.ring((-.06, 0, z), (0, 0, 1), .27, .075, DARK if up < 0 else STEEL, sides=12, around=6, start=math.pi * .5, end=math.pi * 1.5)
+        for k in range(7):
+            a = math.pi * (.5 + k / 6) + math.pi
+            c, s = math.cos(a) * .27, math.sin(a) * .27
+            big = 1.35 if k in (2, 4) else 1.0
+            fang(p, (-.06 + c, s, z - .03 * up), (-.06 + c * .94, s * .94, z - (.05 + .15 * big) * up), .044 * big)
+    p.ring((-.06, 0, .87), (0, 0, 1), .27, .075, STEEL, sides=12, around=6, start=-math.pi * .5, end=math.pi * .5)
+    p.ring((-.06, 0, .33), (0, 0, 1), .27, .075, DARK, sides=12, around=6, start=-math.pi * .5, end=math.pi * .5)
+    p.box((-.30, 0, .60), (.10, .24, .56), DARK, bevel=.02)
+    p.rod((-.30, -.17, .60), (-.30, .17, .60), .085, ORANGE, sides=10, bevel=.01)
+    p.ball((-.02, 0, .60), .12, "#ffffff", LIT, 8)
+    p.rod((-.10, 0, .08), (-.10, 0, .30), .09, STEEL, sides=8)
+    return p
+
+
+def hit_and_run():
+    p = plinth()
+    # Three chevrons racing off, each brighter than the last
+    turned = turn("Z", 90)
+    for k, (mat, colour) in enumerate(((SOLID, STEEL), (LIT, "#ffffff"), (CORE, "#ffffff"))):
+        y = -.26 + .26 * k
+        shape = [(-.13, .36), (.03, .36), (.17, .60), (.03, .84), (-.13, .84), (.01, .60)]
+        p.slab(shape, .11, colour, mat, at=(.04, y, 0), turn=turned, bevel=.014)
+    for z in (.22, .98):
+        p.box((-.02, -.12, z), (.03, .52, .035), LIGHT)
+    for z, a in ((.42, .16), (.60, .24), (.78, .16)):
+        p.rod((.04, -.42 - a, z), (.04, -.44, z), .020, "#ffffff", LIT, 6)
+    p.rod((.0, 0, .08), (.0, 0, .30), .06, DARK, sides=8)
+    return p
+
+
+def roar():
+    p = plinth()
+    p.rod((-.22, 0, .08), (-.22, 0, .50), .07, DARK, sides=8)
+    # A war horn, and what comes out of it
+    p.lathe((-.42, 0, .50), (.14, 0, .68), [(0, .06), (.45, .11), (.8, .20), (1, .31)], STEEL, sides=12, bevel=.012)
+    p.lathe((.125, 0, .675), (.15, 0, .683), [(0, .27), (1, .27)], "#ffffff", LIT, 12)
+    p.lathe((-.20, 0, .57), (-.14, 0, .59), [(0, .145), (1, .15)], ORANGE, sides=12)
+    d = Vector((.56, 0, .18)).normalized()
+    for k in range(3):
+        p.ring(Vector((.24, 0, .715)) + d * .12 * k, d, .20 + .09 * k, .022, "#ffffff", LIT if k else CORE, 18)
+    fang(p, (-.10, .13, .74), (-.24, .22, 1.02), .05)
+    fang(p, (-.10, -.13, .74), (-.24, -.22, 1.02), .05)
+    return p
+
+
+def reactive():
+    p = plinth()
+    p.box((-.16, 0, .58), (.09, .66, .86), DARK, bevel=.03)
+    # Tiles of plate standing off a layer that glows, one of them blowing outwards
+    p.box((-.10, 0, .58), (.04, .60, .80), mat=LIT, bevel=.004)
+    for i in range(3):
+        for j in range(3):
+            y, z = (i - 1) * .205, .58 + (j - 1) * .27
+            if (i, j) == (1, 1):
+                continue
+            p.box((-.035, y, z), (.08, .180, .245), STEEL if (i + j) % 2 else LIGHT, bevel=.016)
+            p.rod((.0, y, z), (.02, y, z), .032, DARK, sides=6)
+    p.box((.27, .04, .62), (.08, .180, .245), ORANGE, bevel=.016, turn=turn("Y", 24) @ turn("X", 18))
+    for k in range(8):
+        a = math.tau * k / 8
+        o = Vector((0, math.cos(a), math.sin(a) * 1.1))
+        fang(p, Vector((-.05, 0, .58)) + o * .05, Vector((.12 + .05 * (k % 2), 0, .58)) + o * (.20 + .06 * (k % 2)), .030, "#ffffff", CORE, sides=5)
+    return p
+
+
+def shield_line():
+    p = plinth()
+    shape = [(-.17, .38), (.17, .38), (.17, .05), (.0, -.34), (-.17, .05)]
+    for k in (-1, 1, 0):
+        t = turn("Z", 90 + k * 14)
+        at = Vector((.10 - abs(k) * .12, k * .30, .56 + (0 if k else .06)))
+        n = t @ Vector((0, -1, 0))
+        p.slab([(x * 1.05, z * 1.05) for x, z in shape], .07, STEEL if k else LIGHT, at=at, turn=t, bevel=.016)
+        p.slab([(x * .74, z * .76) for x, z in shape], .05, "#ffffff", LIT, at=at + n * .030, turn=t, bevel=.006)
+        p.rod(at + n * .02 + Vector((0, 0, .05)), at + n * .09 + Vector((0, 0, .05)), .06, ORANGE if k else GOLD, sides=8, bevel=.01)
+    p.box((-.06, 0, .15), (.16, .74, .12), DARK, bevel=.02)
+    return p
+
+
+def earthshaker():
+    p = plinth(False)
+    foot(p, (-.02, 0, .10), .98)
+    # Rings running out through broken ground
+    for k in range(2):
+        p.ring((.10, 0, .10), (0, 0, 1), .37 + .13 * k, .022, "#ffffff", CORE if k == 0 else LIT, 20)
+    for k in range(9):
+        a = math.tau * (k + .3) / 9
+        d = Vector((math.cos(a), math.sin(a), 0))
+        p.box(d * .50 + Vector((.05, 0, .10)), (.13, .10, .09 + .04 * (k % 3)), "#6b5a48" if k % 2 else "#57483b", bevel=.012,
+              turn=turn("Z", math.degrees(a)) @ turn("Y", -28))
+    return p
+
+
+def trample():
+    p = plinth()
+    # A footprint stamped through a sheet of plate
+    p.box((-.05, 0, .60), (.08, .78, .90), DARK, bevel=.03, turn=turn("Y", -8))
+    face = turn("Y", -8)
+    at = Vector((-.05, 0, .60))
+    p.rod(at + face @ Vector((.03, 0, -.18)), at + face @ Vector((.065, 0, -.18)), .17, "#ffffff", LIT, 12)
+    for y, z, lean in ((-.21, .12, 22), (0, .19, 0), (.21, .12, -22)):
+        shape = [(-.075, -.14), (.075, -.14), (.085, .04), (.0, .22), (-.085, .04)]
+        p.slab(shape, .035, "#ffffff", LIT, at=at + face @ Vector((.047, y, z)), turn=face @ turn("X", -lean) @ turn("Z", 90), bevel=0)
+    for y, z, l in ((-.30, -.30, 30), (.30, -.32, -30), (.33, .36, 40), (-.33, .36, -40)):
+        p.box(at + face @ Vector((.045, y, z)), (.015, .022, .20), LIGHT, bevel=0, turn=face @ turn("X", l))
+    # What was in the way
+    for k, y in enumerate((-.24, .05, .27)):
+        p.box((.24, y, .115), (.14, .11, .05), STEEL if k % 2 else ORANGE, bevel=.01, turn=turn("Z", 25 * k))
+    return p
+
+
+def apex():
+    p = plinth()
+    # A crown of fangs
+    p.lathe((0, 0, .34), (0, 0, .52), [(0, .30), (.2, .33), (.8, .33), (1, .30)], GOLD, sides=14, bevel=.012)
+    for k in range(7):
+        a = math.tau * k / 7
+        d = Vector((math.cos(a), math.sin(a), 0))
+        big = 1.0 if k else 1.25
+        fang(p, d * .28 + Vector((0, 0, .50)), d * .37 + Vector((0, 0, .50 + .42 * big)), .072 * big, bend=d * .07)
+        p.ball(d * .335 + Vector((0, 0, .43)), .042, "#ffffff", LIT if k % 2 else CORE, 6)
+    p.lathe((0, 0, .08), (0, 0, .36), [(0, .20), (.5, .12), (1, .22)], STEEL, sides=8, bevel=.012)
+    p.lathe((0, 0, .50), (0, 0, .60), [(0, .26), (1, .10)], "#7a1f2a", sides=12)
+    return p
+
+
+def high_ground():
+    p = plinth(False)
+    # Three hexes of rising ground, with a gun on the top one
+    for (x, y, tall), colour in zip(((-.16, .10, .62), (.13, .20, .30), (.10, -.18, .44)), ("#5b8f4a", "#6fa45a", "#66994f")):
+        p.lathe((x, y, .06), (x, y, tall), [(0, .20), (1, .20)], "#6b5a48", sides=6, bevel=.012)
+        p.lathe((x, y, tall), (x, y, tall + .045), [(0, .205), (1, .195)], colour, sides=6)
+    top = Vector((-.16, .10, .68))
+    p.lathe(top, top + Vector((0, 0, .15)), [(0, .10), (1, .06)], DARK, sides=8)
+    a, b = top + Vector((-.10, .02, .20)), top + Vector((.36, -.08, .08))
+    p.lathe(a, b, [(0, .06), (.35, .075), (.4, .045), (1, .040)], STEEL, sides=8)
+    p.rod(b, b.lerp(a, -.05), .032, "#ffffff", CORE, 8)
+    for k in range(4):
+        q = b.lerp(a, -.22 - .20 * k)
+        p.ball(q, .024, "#ffffff", LIT, 6)
+    p.rod(top + Vector((-.10, .08, 0)), top + Vector((-.10, .08, .46)), .014, LIGHT, sides=5)
+    p.slab([(0, 0), (.24, .07), (0, .15)], .02, RED, at=top + Vector((-.09, .08, .30)))
+    return p
+
+
+def overwatch():
+    p = plinth()
+    # A watchtower whose one eye sweeps the ground
+    for k in range(4):
+        a = math.tau * (k + .5) / 4
+        d = Vector((math.cos(a), math.sin(a), 0))
+        p.rod(d * .33 + Vector((0, 0, .08)), d * .15 + Vector((0, 0, .66)), .030, STEEL, sides=6)
+        e = Vector((math.cos(a + math.tau / 4), math.sin(a + math.tau / 4), 0))
+        p.rod(d * .27 + Vector((0, 0, .28)), e * .20 + Vector((0, 0, .50)), .016, LIGHT, sides=5)
+    p.lathe((0, 0, .64), (0, 0, .72), [(0, .22), (1, .27)], DARK, sides=8, bevel=.012)
+    p.ball((0, 0, .88), .19, STEEL, sides=10)
+    p.lathe((.08, 0, .88), (.21, 0, .86), [(0, .16), (1, .14)], DARK, sides=10)
+    p.rod((.20, 0, .861), (.225, 0, .857), .11, "#ffffff", LIT, 10)
+    p.rod((.215, 0, .858), (.24, 0, .854), .045, "#ffffff", CORE, 8)
+    p.slab([(0, 0), (.38, .13), (.38, -.13)], .02, "#ffffff", LIT, at=(.23, 0, .83), turn=turn("Y", 30) @ turn("X", 90), bevel=0)
+    p.rod((0, 0, 1.05), (0, 0, 1.18), .012, LIGHT, sides=5)
+    p.ball((0, 0, 1.18), .028, RED, sides=6)
+    return p
+
+
+def marked():
+    p = plinth()
+    # A dino's head in the sights
+    p.lathe((-.20, 0, .10), (-.12, 0, .46), [(0, .17), (1, .12)], "#4c6b3c", sides=8)
+    p.lathe((-.24, 0, .60), (.22, 0, .54), [(0, .12), (.25, .19), (.5, .15), (.9, .10), (1, .06)], "#5f8449", sides=8)
+    p.lathe((-.10, 0, .46), (.17, 0, .42), [(0, .10), (1, .05)], "#4c6b3c", sides=8)
+    for s in (-1, 1):
+        p.ball((-.06, s * .14, .67), .035, GOLD, sides=6)
+    for k in range(3):
+        fang(p, (.04 + .06 * k, .06, .49), (.04 + .06 * k, .06, .42), .018)
+        fang(p, (.04 + .06 * k, -.06, .49), (.04 + .06 * k, -.06, .42), .018)
+    p.ring((.36, 0, .58), (1, 0, 0), .32, .024, "#ffffff", LIT, 22)
+    for k in range(4):
+        a = math.tau * k / 4
+        d = Vector((0, math.cos(a), math.sin(a)))
+        p.rod(Vector((.36, 0, .58)) + d * .19, Vector((.36, 0, .58)) + d * .44, .020, "#ffffff", CORE, 6)
+    p.ball((.36, 0, .58), .028, "#ffffff", CORE, 6)
+    return p
+
+
+def overclock():
+    p = plinth()
+    # A reactor running far too hot: cracked casing, coils and a pipe letting go
+    p.lathe((0, 0, .08), (0, 0, .24), [(0, .32), (1, .26)], STEEL, sides=8, bevel=.014)
+    p.rod((0, 0, .22), (0, 0, .92), .17, "#ffffff", LIT, 10)
+    p.rod((0, 0, .30), (0, 0, .86), .185, "#ffffff", CORE, 6)
+    for k in range(4):
+        p.ring((0, 0, .33 + .16 * k), (0, 0, 1), .235, .034, DARK if k % 2 else STEEL, sides=12)
+    for k in range(3):
+        a = math.tau * k / 3 + .5
+        d = Vector((math.cos(a), math.sin(a), 0))
+        p.box(d * .27 + Vector((0, 0, .56)), (.05, .09, .66), DARK, bevel=.012, turn=turn("Z", math.degrees(a)))
+    p.lathe((0, 0, .88), (0, 0, 1.0), [(0, .27), (.6, .25), (1, .14)], STEEL, sides=8, bevel=.012)
+    p.tube([(.12, .20, .22), (.26, .36, .36), (.20, .38, .66), (.08, .22, .84)], .040, RED)
+    for k in range(5):
+        a = math.tau * k / 5
+        fang(p, (math.cos(a) * .09, math.sin(a) * .09, .98), (math.cos(a) * .24, math.sin(a) * .24, 1.16 + .06 * (k % 2)), .036, "#ffffff", CORE, sides=5)
+    return p
+
+
+def glass():
+    p = plinth()
+    p.lathe((0, 0, .08), (0, 0, .22), [(0, .30), (1, .24)], STEEL, sides=8, bevel=.014)
+    p.box((-.04, 0, 1.0), (.26, .62, .13), DARK, bevel=.03)
+    p.rod((-.16, 0, .15), (-.16, 0, 1.0), .05, DARK, sides=8)
+    # Two great fangs of glass, chipped, over splinters of the same
+    for s in (-1, 1):
+        p.lathe((-.02, s * .19, .97), (.02, s * .19, .90), [(0, .12), (1, .125)], ORANGE, sides=8)
+        fang(p, (0, s * .19, .92), (.10, s * .15, .26), .105, "#ffffff", LIT, bend=(.09, s * .02, 0), sides=6)
+        p.capsule((.13, s * .16, .80), (.17, s * .15, .58), .018, "#ffffff", CORE, 5)
+    for k, (x, y) in enumerate(((.20, .02), (.27, -.18), (.10, .24), (.26, .20))):
+        fang(p, (x, y, .09), (x + .03, y + .04 * (-1) ** k, .24 + .04 * (k % 2)), .036, "#ffffff", LIT if k % 2 else CORE, sides=4)
+    return p
+
+
+def blood_money():
+    p = plinth()
+    for x, y, n in ((-.14, .20, 6), (-.16, -.16, 9), (.14, .24, 3), (.18, -.24, 4)):
+        for k in range(n):
+            o = ((k * 7) % 3 - 1) * .012
+            z = .09 + k * .062
+            p.lathe((x + o, y - o, z), (x + o, y - o, z + .056), [(0, .13), (1, .13)], GOLD, sides=12, bevel=.012)
+    drop(p, (.06, .02, .50), .17, .56)
+    p.capsule((.20, .08, .64), (.19, .10, .72), .020, "#ffffff", CORE, 6)
+    # It runs down over the coins
+    for x, y, r in ((.08, .02, .15), (.22, .02, .10), (.30, -.04, .07)):
+        p.lathe((x, y, .085), (x, y, .12), [(0, r), (1, r * .8)], "#ffffff", LIT, 10)
+    return p
+
+
+def egg(p, at, s, colour, spots, lean=0.0):
+    at = Vector(at)
+    top = at + Vector((lean * .3, lean, .62)) * s
+    p.lathe(at, top, [(0, 0), (.05, .10 * s), (.18, .20 * s), (.38, .245 * s), (.60, .21 * s), (.82, .12 * s), (.95, .045 * s), (1, 0)], colour, sides=12)
+    for k in range(5):
+        a = -1.1 + .55 * k
+        t = .30 + .13 * (k * 2 % 4)
+        r = .245 * s * (1 - abs(t - .38) * .9)
+        q = at.lerp(top, t) + Vector((math.cos(a), math.sin(a), 0)) * r * .93
+        p.ball(q, .034 * s, spots, sides=6)
+
+
+def hatchery():
+    p = plinth()
+    # Two eggs in a warm nest, one of them cracking
+    p.ring((0, 0, .15), (0, 0, 1), .34, .075, "#6b4f33", sides=16)
+    p.ring((0, 0, .23), (0, 0, 1), .35, .050, "#8a6a45", sides=14, start=.3)
+    p.lathe((0, 0, .10), (0, 0, .16), [(0, .30), (1, .28)], "#ffffff", LIT, 12)
+    egg(p, (-.04, -.17, .16), .95, BONE, "#8d6b4a", -.10)
+    egg(p, (.02, .17, .16), 1.15, "#cfe3d2", "#4f8f6a", .08)
+    crack = [(0, .16), (.07, .10), (.02, .03), (.10, -.05), (.05, -.13), (.09, -.13), (.15, -.04), (.07, .04), (.12, .11), (.04, .18)]
+    p.slab([(x - .06, z) for x, z in crack], .03, "#ffffff", CORE, at=(.305, .20, .46), turn=turn("Z", 90), bevel=0)
+    return p
+
+
+def salvage():
+    p = plinth()
+    # A crane's hook with a cog on it, over a heap of parts
+    p.box((-.32, 0, .56), (.09, .12, .98), STEEL, bevel=.014)
+    p.box((-.10, 0, 1.04), (.54, .10, .09), ORANGE, bevel=.014)
+    for k in range(3):
+        p.box((-.24 + .18 * k, 0, 1.04), (.06, .106, .094), BLACK, bevel=0, turn=turn("Y", 30))
+    p.rod((.12, 0, 1.0), (.12, 0, .84), .016, LIGHT, sides=5)
+    p.ring((.12, 0, .76), (0, 1, 0), .075, .024, DARK, sides=12, start=-2.6, end=2.0)
+    p.ring((.12, 0, .50), (0, 1, 0), .15, .060, LIGHT, sides=14, around=4)
+    for k in range(8):
+        a = math.tau * k / 8
+        p.box((.12 + math.cos(a) * .235, 0, .50 + math.sin(a) * .235), (.075, .09, .075), LIGHT, bevel=.01, turn=turn("Y", -math.degrees(a)))
+    p.ring((.12, 0, .50), (0, 1, 0), .15, .035, "#ffffff", LIT, sides=14, around=6)
+    for x, y, s, colour in ((.02, .26, .15, STEEL), (.22, .22, .11, DARK), (.02, -.27, .16, DARK), (.24, -.20, .12, STEEL), (-.14, .28, .11, ORANGE)):
+        p.box((x, y, .09 + s * .4), (s, s * 1.2, s * .8), colour, bevel=.014, turn=turn("Z", x * 200))
+    p.rod((.08, -.34, .19), (.36, -.10, .15), .030, "#ffffff", LIT, 6)
+    return p
+
+
+def black_market():
+    p = plinth()
+    # A crate with its lid prised up and something bright inside
+    p.box((0, 0, .32), (.56, .70, .42), "#3a2f26", bevel=.016)
+    for z in (.18, .34):
+        p.box((.285, 0, z), (.02, .66, .10), "#5a4836", bevel=.006)
+    for s in (-1, 1):
+        for x in (-.25, .25):
+            p.box((x, s * .32, .32), (.09, .09, .46), DARK, bevel=.010)
+    p.box((0, 0, .545), (.46, .58, .03), mat=LIT, bevel=.004)
+    p.box((-.16, 0, .78), (.05, .74, .60), "#4a3b2e", bevel=.012, turn=turn("Y", -24))
+    for y in (-.22, .22):
+        p.box((-.128, y, .79), (.03, .08, .58), DARK, bevel=.006, turn=turn("Y", -24))
+    # The goods: a gun barrel and a cell poking out
+    p.lathe((-.02, -.14, .52), (.16, -.22, .92), [(0, .06), (.7, .055), (.72, .075), (1, .075)], STEEL, sides=8)
+    p.rod((.155, -.218, .91), (.163, -.222, .93), .05, "#ffffff", CORE, 8)
+    p.capsule((.06, .12, .52), (.10, .18, .84), .085, "#ffffff", LIT, 8)
+    p.rod((.075, .142, .62), (.083, .154, .68), .095, DARK, sides=8)
+    # A tag with no name on it
+    p.box((.31, .16, .27), (.02, .16, .20), GOLD, bevel=.006, turn=turn("X", 12))
+    p.box((.323, .16, .27), (.012, .10, .10), BLACK, bevel=0, turn=turn("X", 57))
+    return p
+
+
+TECH = {servos: "#ffb02e", claws: "#58f0ff", hide: "#57ff9a", barrier: "#3fa9ff", medbay: "#43f07a", bonds: "#2fbf6a",
+        blood_scent: "#ff2f3f", frenzy: "#ff5a36", hit_and_run: "#4de6ff", roar: "#ffb02e", reactive: "#ff8a1a", shield_line: "#3fa9ff",
+        earthshaker: "#ffb347", trample: "#ff6a3c", apex: "#ff3b5c", high_ground: "#ffd84d", overwatch: "#ff4d4d", marked: "#ff4d4d",
+        overclock: "#ff7a1a", glass: "#9be8ff", blood_money: "#e3263a", hatchery: "#ffc36b", salvage: "#58d0ff", black_market: "#b06bff"}
 
 
 for ob in list(bpy.data.objects):

@@ -226,7 +226,7 @@ static func _attack_value(game: Mission, f: Fighter, target: Fighter, from: Vect
 	var power := game.strength(f, from, used, ranged)
 	var vs := f.vs(ranged)
 	var chance := game.hit_chance(f, target, from, ranged) / 100.0
-	var value := chance * _damage_value(game, target, power * game.felt_share(f, target, ranged), vs)
+	var value := chance * _damage_value(game, target, power * game.felt_share(f, target, ranged, from), vs)
 	if not ranged:
 		for other in game.swept(f, target, from):
 			value += game.hit_chance(f, other, from) / 100.0 * _damage_value(game, other, power * game.felt_share(f, other, false), vs)
@@ -244,7 +244,7 @@ static func _attack_value(game: Mission, f: Fighter, target: Fighter, from: Vect
 
 # The share of a dino an amount of damage destroys, by what it is worth.
 static func _damage_value(game: Mission, target: Fighter, amount: float, vs: Dictionary) -> float:
-	var share := minf(amount / target.toughness(vs), 1.0)
+	var share := minf(amount * game.shrug_share(target) / target.toughness(vs), 1.0)
 	var worth := Catalog.worth(target.type_id) * game.target_value(target)
 	return share * worth + (KILL_BONUS * worth if share >= 1.0 else 0.0)
 

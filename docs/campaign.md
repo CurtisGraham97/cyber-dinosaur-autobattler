@@ -8,7 +8,7 @@ A run crosses one of three made-up worlds, alone or with a friend. Each world ha
 | `world_atlas.gd` | The worlds: continents, their layout, order and bosses |
 | `objective.gd` | The five objectives and the boss fight: text, turn limits, rewards |
 | `mission.gd` | Rules of a battle with an objective. Extends `Match`, which online battles use unchanged |
-| `tech.gd` | Army-wide upgrades, and conditions that last until the next boss falls |
+| `tech.gd` | Army-wide upgrades and their numbers, and conditions that last until the next boss falls |
 | `mystery.gd` | The scenes at mystery stops: text, choices, odds and effects |
 | `campaign_screen.gd`, `world_map.gd`, `map_icons.gd`, `portraits.gd` | Screens between battles |
 | `mission_view.gd` | Objectives on the board |
@@ -21,13 +21,18 @@ A run crosses one of three made-up worlds, alone or with a friend. Each world ha
 - One in five of those is a mystery, at most one in a row and never in the first. It turns out to be a scene with choices (60%), a fight that pays 20 gold extra (30%) or a shop (10%). The chances are constants in `campaign.gd`.
 - A scene shows the odds of each choice. What comes of it is settled by the run's seed, so reloading doesn't change it. In co-op each player chooses for their own army.
 - A dino that falls comes back wounded (half flesh). If it falls again while wounded it is gone. Ranches heal for 10 gold; beating a boss heals everyone.
+- Winning an egg rescue also gives each player a random dino, or its price in gold if their army is full. It costs at most 30 gold on the first continent, 40 on the second and 50 on the third (`HATCH_MOST` in `campaign.gd`), and can be any kind after that.
 - Losing a fight costs one of three lives and pays 30 gold. You move on, except from a boss, which has to be beaten.
 - Killing every enemy, reinforcements included, wins any fight.
+- Defending puts you around a command post in the middle of the map. The enemy lands four or five steps outside your camp, on one side or two, and more come on turns 2 to 5, each time from another side. A red marker shows where and when the next group lands. The numbers are constants in `mission.gd`.
 - A rocket that hits does half its damage to enemies next to the target too (`splash` in `gear.gd`).
 - A bomb goes with any other attachments. Once a battle it hits every enemy next to its dino, without a roll. Flyers drop it and fly on. Anything else goes up with it, for twice the damage, and counts as fallen. Bombs and splash never hurt your own side.
 - Every kind of dino has an ability of its own, and a Primal Implant that improves it, always in stock at tech shops. `scripts/ability.gd` lists them all with their numbers; the rules are in `match.gd`. In a dino's gear the implant is `implant`, with a single tier.
-- Three groups beat each other in a circle, in melee only: packs (raptor, compy) beat titans (T-rex, spino, brachio), titans beat plated dinos (stego, ankylo), and those beat packs. The groups are `GROUPS` in `catalog.gd` and the numbers `SWARM`, `CRUSH` and `SPIKED_HIDE` in `match.gd`. Small changes to them swing battles a lot.
-- Once the computer has activated all its dinos it starts again, if you still have some left. The turn ends when yours are done. Online battles don't do this (`cycles` in `match.gd`).
+- Three groups beat each other in a circle, in melee only: packs (raptor, compy) beat titans (T-rex, spino, brachio), titans beat plated dinos (stego, ankylo, trike), and those beat packs. Pteras fly and are in none of them, and neither are dilos and pachies. The groups are `GROUPS` in `catalog.gd` and the numbers `SWARM`, `CRUSH` and `SPIKED_HIDE` in `match.gd`. Small changes to them swing battles a lot.
+- Army upgrades (`TYPES` in `tech.gd`) can be for one group, or for dinos that can shoot. Those with rules in battle are the dino's `perks`: `match.gd` looks for them by id, and their numbers are `NUMBERS` in `tech.gd`. Only the players' dinos have any. The first upgrade a boss offers is made for a group in the army, if there is one left.
+- To add an upgrade, list it in `tech.gd` and give it a model in `assets/models/gear/source/build_gear.py`. `tests/test_upgrades.gd` tries them all.
+- With a Hatchery, an egg gives a choice of two dinos, which has to be made before going on. With the Black Market, tech shops have one more attachment, at tier II for 40 gold.
+- Once the computer has activated all its dinos it starts again, if you still have some left. The turn ends when yours are done. You don't start again if the computer has the bigger army. In online battles every side does, so all get equal goes until the biggest army has been round once (`cycles` in `match.gd`).
 - The run saves after every step on the map. Quitting during a fight restarts that fight.
 
 ## The battle map

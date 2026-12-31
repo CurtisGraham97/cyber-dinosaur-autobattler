@@ -190,12 +190,12 @@ func _test_matchups() -> void:
 			_expect((events[0]["reflected"] == 0.0) == titan, "%s and the spikes" % id)
 			_expect(is_equal_approx(_lost(game.fighters[0]), 0.0 if roll == 100 else crusher.attack * (1.0 + Match.CRUSH if titan else Match.BRISTLE_DAMAGE)), "%s does %.1f" % [id, _lost(game.fighters[0])])
 	# Spiked hides hurt a pack dino that attacks up close, hit or miss.
-	for case in [["raptor", "ankylo", 1.0], ["compy", "stego", 1.0], ["trike", "ankylo", 0.0], ["raptor", "trike", 0.0]]:
+	for case in [["raptor", "ankylo", 1.0], ["compy", "stego", 1.0], ["trike", "ankylo", 0.0], ["raptor", "trike", 1.0], ["raptor", "dilo", 0.0]]:
 		for roll in [1, 100]:
 			var game := _stage([[case[0], MIDDLE]], [[case[1], around[0]]], roll)
 			var events := game.apply({"type": "attack", "unit": 0, "target": 1}, 0)
 			_expect(is_equal_approx(_lost(game.fighters[0]), game.fighters[0].attack * Match.SPIKED_HIDE * case[2]) and is_equal_approx(events[0]["reflected"], _lost(game.fighters[0])), "a %s bites a %s" % [case[0], case[1]])
-	_expect(Catalog.TYPES.keys().filter(func(id: String) -> bool: return Catalog.group(id) != "").size() == 7, "seven dinos have a matchup")
+	_expect(Catalog.TYPES.keys().filter(func(id: String) -> bool: return Catalog.group(id) != "").size() == 8, "eight dinos have a matchup")
 	for id in Catalog.TYPES:
 		_expect((Catalog.matchup(id) == "") == (Catalog.group(id) == "") and not "%d" in Catalog.matchup_how(id), "it is explained: " + Catalog.matchup_how(id))
 
