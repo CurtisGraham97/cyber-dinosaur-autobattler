@@ -1,7 +1,7 @@
 class_name Biome
 extends RefCounted
 # How the battlefield looks. Only looks: every biome has the same kinds of ground, with the same
-# rules. A continent's biome is in world_atlas.gd; the ones without one, and 1v1, use the meadow.
+# rules. A continent's biome is in world_atlas.gd; the ones without one, and online battles, use the meadow.
 # The tiles are made by assets/models/terrain/source/build_biomes.py.
 
 const DEFAULT := "meadow"

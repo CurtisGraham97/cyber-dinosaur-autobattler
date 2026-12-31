@@ -1,7 +1,7 @@
 class_name HostGame
 extends HostedGame
-# Runs a 1v1 battle on the host's PC. Both players, the host included, only send it
-# requests; it checks them, rolls the dice and tells both what happened.
+# Runs a battle between two to six players on the host's PC. All of them, the host included,
+# only send it requests; it checks them, rolls the dice and tells everyone what happened.
 
 enum Stage { SETUP, PLAY, OVER }
 
@@ -18,6 +18,8 @@ const HOLD_SECONDS := 180.0
 const MAX_DROPS := 3
 
 var names: Array
+# Which side each player is on.
+var teams: Array
 # Seconds for each activation; 0 for no limit.
 var seconds: int
 var budget: int
@@ -25,175 +27,251 @@ var stage := Stage.SETUP
 var game: Match
 
 var _terrain := Terrain.new()
-var _armies := [[], []]
+# Which starting place each player has.
+var _seats: Array
+var _armies := []
 # Counts updates, so a command meant for an earlier position is ignored.
 var _seq := 0
 var _left := 0.0
-var _hold := 0.0
-var _drops := 0
-var _timeouts := [0, 0]
-var _rematch := [false, false]
+# Players who have lost connection -> seconds until their place is given up.
+var _away := {}
+# Who has left for good, and who is only watching: they resigned, ran out of time or stayed away.
+var _gone := []
+var _out := []
+var _drops := []
+var _timeouts := []
+var _rematch := []
 
 
-func _init(host_name: String, guest_name: String, p_seconds: int, p_budget := GOLD) -> void:
-	names = [host_name, guest_name]
+func _init(p_names: Array, p_teams: Array, p_seconds: int, p_budget := GOLD) -> void:
+	names = p_names
+	teams = p_teams
 	seconds = p_seconds
 	budget = clampi(p_budget, MIN_GOLD, MAX_GOLD)
+	_seats = seats(teams)
+	_gone = _each(false)
+
+
+# The starting place of each player, in order round the map: team mates next to each other.
+static func seats(p_teams: Array) -> Array:
+	var order := range(p_teams.size())
+	order.sort_custom(func(a: int, b: int) -> bool: return [p_teams[a], a] < [p_teams[b], b])
+	return range(p_teams.size()).map(func(player: int) -> int: return order.find(player))
 
 
 # Start choosing armies on a new map.
 func begin() -> void:
 	stage = Stage.SETUP
-	_terrain.generate(_random(1_000_000))
-	_armies = [[], []]
-	_rematch = [false, false]
-	_drops = 0
-	for side in 2:
-		_send_setup(side)
+	_terrain.generate(_random(1_000_000), names.size())
+	_armies = names.map(func(_n: String) -> Array: return [])
+	_rematch = _each(false)
+	_out = _each(false)
+	_drops = _each(0)
+	_timeouts = _each(0)
+	for player in names.size():
+		_send_setup(player)
 
 
-# Handle a message from a player. `side` is who really sent it, never what it claims.
-func receive(side: int, message: Dictionary) -> void:
+func receive(player: int, message: Dictionary) -> void:
 	match message["type"]:
 		"army":
-			_receive_army(side, message["entries"])
+			_receive_army(player, message["entries"])
 		"command":
-			_receive_command(side, message["seq"], message["command"])
+			_receive_command(player, message["seq"], message["command"])
 		"resign":
-			if stage == Stage.PLAY:
-				game.forfeit(side)
-				_finish("resign")
+			if stage == Stage.PLAY and not _out[player]:
+				_take_out(player, "resign")
 		"rematch":
-			if stage == Stage.OVER and not paused:
-				_rematch[side] = true
-				if _rematch[1 - side]:
-					begin()
-				else:
-					_notice(1 - side, "rematch")
+			if stage == Stage.OVER and not _rematch[player]:
+				_rematch[player] = true
+				_try_rematch()
+				if stage == Stage.OVER:
+					_tell_others(player, "rematch")
 
 
 func tick(delta: float) -> void:
-	if stage != Stage.PLAY:
-		return
-	if paused:
-		_hold -= delta
-		if _hold <= 0.0:
-			game.forfeit(1)
-			_finish("left")
-	elif seconds > 0:
+	for player: int in _away.keys():
+		if stage == Stage.OVER or not _away.has(player):
+			continue
+		_away[player] -= delta
+		if _away[player] > 0.0:
+			continue
+		if stage == Stage.SETUP:
+			disbanded.emit("%s didn't come back." % names[player])
+			return
+		_away.erase(player)
+		if not _out[player]:
+			_take_out(player, "left")
+		_update_pause()
+	if stage == Stage.PLAY and not paused and seconds > 0:
 		_left -= delta
 		if _left <= 0.0:
 			_time_out()
 
 
-# own_fault is false when the host's connection was the one that failed.
-func guest_dropped(own_fault := true) -> void:
-	if paused:
+func guest_dropped(player: int, own_fault := true) -> void:
+	var hold := HOLD_SECONDS if own_fault else INF
+	if _away.has(player):
+		_away[player] = minf(_away[player], hold)
 		return
-	paused = true
-	_hold = HOLD_SECONDS if own_fault else INF
-	_notice(0, "dropped")
-	if stage == Stage.PLAY and own_fault:
-		_drops += 1
-		if _drops > MAX_DROPS:
-			game.forfeit(1)
-			_finish("left")
+	_away[player] = hold
+	_tell_others(player, "dropped")
+	if stage == Stage.PLAY and own_fault and not _out[player]:
+		_drops[player] += 1
+		if _drops[player] > MAX_DROPS:
+			_take_out(player, "left")
+	_update_pause()
 
 
-# Bring a returning guest up to date.
-func guest_returned() -> void:
-	paused = false
-	_notice(0, "returned")
+func guest_returned(player: int) -> void:
+	_away.erase(player)
+	_update_pause()
+	_tell_others(player, "returned")
 	if stage == Stage.SETUP:
-		_armies[1] = []
-		_send_setup(1)
-		if not _armies[0].is_empty():
-			_notice(1, "ready")
+		_armies[player] = []
+		_send_setup(player)
+		for other in names.size():
+			if not _armies[other].is_empty():
+				_notice(player, "ready", other)
 		return
-	_send_setup(1)
-	_send_start(1)
+	_send_setup(player)
+	_send_start(player)
 	if stage == Stage.OVER:
-		_send_over(1, "ended")
+		_send_over(player, "ended")
 
 
-func _receive_army(side: int, entries: Array) -> void:
-	if stage != Stage.SETUP or paused or not _armies[side].is_empty():
+func guest_left(player: int) -> void:
+	_gone[player] = true
+	_away.erase(player)
+	if stage == Stage.SETUP:
+		disbanded.emit("%s left." % names[player])
 		return
-	if Match.check_army(entries, side, _terrain, budget) != "":
-		_notice(side, "bad_army")
+	if stage == Stage.PLAY and not _out[player]:
+		_take_out(player, "left")
+	else:
+		_tell_others(player, "left")
+	_update_pause()
+	_try_rematch()
+
+
+# The battle waits for anyone who still has dinos in it.
+func _update_pause() -> void:
+	paused = stage == Stage.PLAY and _away.keys().any(func(player: int) -> bool:
+		return not _out[player] and game.fighters.any(func(f: Fighter) -> bool: return f.alive() and f.owner == player))
+
+
+# Play again once everyone wants to. If somebody has gone, that starts from the lobby.
+func _try_rematch() -> void:
+	if stage != Stage.OVER or range(names.size()).any(func(player: int) -> bool: return not (_rematch[player] or _gone[player] or _away.has(player))) \
+			or not true in _rematch:
 		return
-	_armies[side] = entries
-	if _armies[1 - side].is_empty():
-		_notice(1 - side, "ready")
+	if true in _gone or not _away.is_empty():
+		disbanded.emit("Not everyone is still here.")
+	else:
+		begin()
+
+
+func _receive_army(player: int, entries: Array) -> void:
+	if stage != Stage.SETUP or not _armies[player].is_empty():
+		return
+	if Match.check_army(entries, _seats[player], _terrain, budget) != "":
+		_notice(player, "bad_army", player)
+		return
+	_armies[player] = entries
+	if [] in _armies:
+		_tell_others(player, "ready")
 		return
 
 	stage = Stage.PLAY
-	game = Match.new(_terrain, 0)
+	game = Match.new(_terrain, 0, teams.max() + 1)
 	game.roller = fair_roll
-	for p_side in 2:
-		for entry in _armies[p_side]:
-			game.add(Fighter.new(entry, p_side))
-	game.start(_random(2))
+	for p in names.size():
+		for entry in _armies[p]:
+			var f := Fighter.new(entry, teams[p])
+			f.owner = p
+			game.add(f)
+	game.start(teams[_random(names.size())])
 	_seq += 1
-	_timeouts = [0, 0]
 	_left = seconds + GRACE
-	for p_side in 2:
-		_send_start(p_side)
+	for p in names.size():
+		_send_start(p)
+	_update_pause()
 
 
-func _receive_command(side: int, seq: int, command: Dictionary) -> void:
+func _receive_command(player: int, seq: int, command: Dictionary) -> void:
 	if stage != Stage.PLAY:
 		return
-	if paused or seq != _seq or game.check(command, side) != "":
+	if paused or seq != _seq or player != game.player or game.check(command, teams[player]) != "":
 		# Send the true position, in case the player's copy has gone astray.
-		_send_update(side, [])
+		_send_update(player, [])
 		return
-	_timeouts[side] = 0
+	_timeouts[player] = 0
 	_apply(command)
 
 
 func _apply(command: Dictionary) -> void:
-	var events := game.apply(command, game.side)
+	_pass_on(game.apply(command, game.side), "battle")
+
+
+# Tell everyone what happened, and end the battle if that decided it.
+func _pass_on(events: Array, reason: String) -> void:
 	_seq += 1
 	# The clock covers a whole activation, so it carries on between a move and an attack.
 	if game.active == -1:
 		_left = seconds + GRACE
-	for side in 2:
-		_send_update(side, events)
+	for player in names.size():
+		_send_update(player, events)
 	if game.winner != Match.PLAYING:
-		_finish("battle")
+		stage = Stage.OVER
+		for player in names.size():
+			_send_over(player, reason)
 
 
 func _time_out() -> void:
-	var side := game.side
-	_timeouts[side] += 1
-	if _timeouts[side] >= MAX_TIMEOUTS:
-		game.forfeit(side)
-		_finish("time")
+	var player := game.player
+	_timeouts[player] += 1
+	if _timeouts[player] >= MAX_TIMEOUTS:
+		_take_out(player, "time")
 	else:
 		_apply(game.timeout_command())
 
 
-func _finish(reason: String) -> void:
-	stage = Stage.OVER
-	for side in 2:
-		_send_over(side, reason)
+# A player is out of the battle. A team mate takes over their dinos: whoever has the fewest.
+func _take_out(player: int, reason: String) -> void:
+	_out[player] = true
+	var mates := range(names.size()).filter(func(p: int) -> bool: return teams[p] == teams[player] and not _out[p] and not _gone[p])
+	var count := func(p: int) -> int: return game.fighters.filter(func(f: Fighter) -> bool: return f.alive() and f.owner == p).size()
+	mates.sort_custom(func(a: int, b: int) -> bool: return count.call(a) < count.call(b))
+	_pass_on(game.withdraw(player, -1 if mates.is_empty() else mates[0]), reason)
 
 
-func _send_setup(side: int) -> void:
-	outgoing.emit(side, {"type": "setup", "names": names, "terrain": _terrain.to_bytes(), "budget": budget, "seconds": seconds})
+func _tell_others(player: int, code: String) -> void:
+	for other in names.size():
+		if other != player:
+			_notice(other, code, player)
 
 
-func _send_start(side: int) -> void:
-	outgoing.emit(side, {"type": "start", "armies": _armies, "state": game.to_state(), "seq": _seq, "left": _left})
+func _send_setup(player: int) -> void:
+	outgoing.emit(player, {"type": "setup", "names": names, "teams": teams, "you": player, "terrain": _terrain.to_bytes(), "budget": budget, "seconds": seconds})
 
 
-func _send_update(side: int, events: Array) -> void:
-	outgoing.emit(side, {"type": "update", "events": events, "state": game.to_state(), "seq": _seq, "left": _left})
+func _send_start(player: int) -> void:
+	outgoing.emit(player, {"type": "start", "armies": _armies, "state": game.to_state(), "seq": _seq, "left": _left})
 
 
-func _send_over(side: int, reason: String) -> void:
-	outgoing.emit(side, {"type": "over", "winner": game.winner, "reason": reason})
+func _send_update(player: int, events: Array) -> void:
+	outgoing.emit(player, {"type": "update", "events": events, "state": game.to_state(), "seq": _seq, "left": _left})
+
+
+func _send_over(player: int, reason: String) -> void:
+	outgoing.emit(player, {"type": "over", "winner": game.winner, "reason": reason})
+
+
+func _each(value: Variant) -> Array:
+	var all := []
+	all.resize(names.size())
+	all.fill(value)
+	return all
 
 
 # A die roll from 1 to 100 that nobody can predict.

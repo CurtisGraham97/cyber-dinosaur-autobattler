@@ -13,6 +13,7 @@ var failures := 0
 func _initialize() -> void:
 	_test_stats()
 	_test_gun_damage()
+	_test_from_above()
 	_test_both()
 	_test_crowded()
 	_test_instead()
@@ -44,6 +45,20 @@ func _hit(target: int, ranged: bool, unit := 0) -> Dictionary:
 
 func _lost(f: Fighter) -> float:
 	return f.max_hp + f.max_shield + f.max_armour - f.hp - f.shield - f.armour
+
+
+# Height carries a shot further, but nobody can headbutt what isn't within reach.
+func _test_from_above() -> void:
+	for id in Catalog.TYPES:
+		for gap in [1, 2, 3]:
+			var game := _stage([[id, MIDDLE, {"laser": 1}]], [["trex", MIDDLE + Vector2i(gap, 0)]])
+			game.terrain.heights[MIDDLE] = 21
+			_expect((game.check(_hit(1, false), 0) == "") == (gap <= Catalog.get_type(id)["range"]), "%s in melee from above, %d away" % [id, gap])
+			_expect(game.check(_hit(1, true), 0) == "", "%s's gun reaches it" % id)
+	var game := _stage([["pachy", MIDDLE, {"laser": 1}]], [["trex", Vector2i(23, 13)]])
+	var far := game.range_hexes(game.fighters[0], true).size()
+	game.terrain.heights[MIDDLE] = 21
+	_expect(game.range_hexes(game.fighters[0], true).size() > far and game.range_hexes(game.fighters[0], false).size() == 6, "only shots carry further from up there")
 
 
 # A dino fires as well as biting, so a gun must not kill on its own.

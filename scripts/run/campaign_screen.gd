@@ -141,7 +141,7 @@ func show_title(message := "") -> void:
 	_title_button(column, "New run", func() -> void:
 		_world = WorldAtlas.WORLDS.keys().pick_random()
 		show_starters(), saved == null)
-	_title_button(column, "Play with a friend", func() -> void: online_requested.emit()).tooltip_text = "Co-op campaign or 1v1"
+	_title_button(column, "Play with friends", func() -> void: online_requested.emit()).tooltip_text = "Co-op campaign, or battles for 2 to 6 players"
 	_title_button(column, "Help", func() -> void: help_requested.emit()).tooltip_text = "What each dino can do"
 
 

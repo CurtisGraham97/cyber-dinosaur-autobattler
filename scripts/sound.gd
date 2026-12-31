@@ -12,7 +12,7 @@ const MUSIC_DB := -8.0
 const BUSES := ["Music", "Sounds"]
 # The music for each kind of fight. Anything else gets "battle".
 const FIGHTS := {"defend": "siege", "escort": "chase", "rescue": "chase", "boss": "boss"}
-# A 1v1 gets one of these at random.
+# An online battle gets one of these at random.
 const DUELS := ["battle", "chase", "siege"]
 # What a dino's own attack sounds like. The rest only make the sound of the blow.
 const STRIKES := {
@@ -125,7 +125,7 @@ static func travel(continent: int) -> void:
 	music("map" if continent % 2 == 0 else "trek")
 
 
-# A battle, by its objective, or "" for a 1v1.
+# A battle, by its objective, or "" for an online one.
 static func fight(objective: String) -> void:
 	if objective != "":
 		music(FIGHTS.get(objective, "battle"))

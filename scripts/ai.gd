@@ -23,8 +23,8 @@ static func choose(game: Mission) -> Array[Dictionary]:
 	if game.active != -1:
 		return _go_on(game, game.fighters[game.active])
 	var best := []
-	for f in game.living(game.side):
-		if f.ready:
+	for f in game.fighters:
+		if game.can_start(f):
 			var plan := _plan(game, f)
 			if not plan.is_empty() and (best.is_empty() or plan[0] > best[0]):
 				best = plan
@@ -32,7 +32,7 @@ static func choose(game: Mission) -> Array[Dictionary]:
 		return best[1]
 
 	# Nothing in reach: bring up the slowest first, so the team arrives together.
-	var ready := game.living(game.side).filter(func(f: Fighter) -> bool: return f.ready)
+	var ready := game.fighters.filter(game.can_start)
 	ready.sort_custom(func(a: Fighter, b: Fighter) -> bool: return a.move < b.move)
 	var f: Fighter = ready[0]
 	var commands: Array[Dictionary] = []
@@ -170,7 +170,7 @@ static func _pounce_choice(game: Mission, f: Fighter, from: Vector2i, used: int)
 	var best := []
 	if f.action() != "pounce" or f.rest > 0:
 		return best
-	for foe in game.living(1 - f.side):
+	for foe in game.foes(f.side):
 		var landing := game.pounce_hex(f, foe, from)
 		if landing == Match.NOWHERE:
 			continue
@@ -208,7 +208,7 @@ static func _move_on(game: Mission, f: Fighter) -> Dictionary:
 
 static func _nearest_foe(game: Mission, f: Fighter, from: Vector2i) -> int:
 	var nearest := 999
-	for foe in game.living(1 - f.side):
+	for foe in game.foes(f.side):
 		nearest = mini(nearest, Hex.distance(from, foe.hex))
 	return nearest
 

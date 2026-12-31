@@ -203,7 +203,7 @@ func _test_online() -> void:
 	session.set_process(false)
 	var land := Terrain.new()
 	land.generate(4)
-	var setup := {"type": "setup", "names": ["A", "B"], "terrain": land.to_bytes(), "budget": 400, "seconds": 60}
+	var setup := {"type": "setup", "names": ["A", "B"], "teams": [0, 1], "you": 0, "terrain": land.to_bytes(), "budget": 400, "seconds": 60}
 	_expect(battle._on_setup(setup) and battle.phase == Battle.Phase.PREP and not battle.screen.visible, "online opens for choosing")
 	battle._buy_dino("trex")
 	battle._fit_gear("laser")

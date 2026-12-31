@@ -5,6 +5,9 @@ extends Node2D
 
 const FLOAT_TIME := 1.1
 const PARTNER_COLOR := Color(1.0, 0.75, 0.35)
+# One for each side, in order.
+const SIDE_NAMES := ["Blue", "Red", "Green", "Yellow", "Purple", "White"]
+const SIDE_COLORS := [Board.PLAYER_COLOR, Board.ENEMY_COLOR, Color(0.35, 0.9, 0.35), Color(1.0, 0.85, 0.2), Color(0.75, 0.45, 1.0), Color(0.92, 0.92, 0.96)]
 
 var fighter: Fighter
 var figure := Figure.new()
@@ -15,8 +18,9 @@ var shown := {"shield": 0.0, "armour": 0.0, "hp": 0.0}
 var selected := false
 # Shown above the bars, such as the chance to hit.
 var hint := ""
-# Whose it is, in co-op.
+# Whose it is, where that needs saying, and whether that is a co-op partner.
 var player := ""
+var partner := false
 # Names its weapon too. There is no room for that from far away.
 var close_up := true
 # Greyed out once it has acted.
@@ -33,9 +37,8 @@ func setup(p_fighter: Fighter) -> void:
 	refresh_health()
 
 
-# Blue for the left side, red for the right.
 static func side_color(side: int) -> Color:
-	return Board.PLAYER_COLOR if side == 0 else Board.ENEMY_COLOR
+	return SIDE_COLORS[side]
 
 
 func refresh_health() -> void:
@@ -66,7 +69,7 @@ func _draw() -> void:
 		if player == "":
 			_draw_label(22.0, fighter.display_name, 14, Color(side_color(fighter.side).lightened(0.35), fade))
 		else:
-			_draw_label(22.0, "%s (%s)" % [fighter.display_name, player], 14, Color(PARTNER_COLOR, fade))
+			_draw_label(22.0, "%s (%s)" % [fighter.display_name, player], 14, Color(PARTNER_COLOR if partner else side_color(fighter.side).lightened(0.35), fade))
 		if fighter.weapon != "" and close_up:
 			_draw_label(35.0, Gear.ITEMS[fighter.weapon]["name"] + " " + Gear.NUMERALS[fighter.weapon_tier], 13, Color(weapon_color, fade))
 		var y := 35.0 if fighter.weapon == "" or not close_up else 48.0

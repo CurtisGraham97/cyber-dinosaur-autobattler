@@ -48,8 +48,8 @@ var _bones: Node3D
 func setup(f: Fighter) -> void:
 	var size: float = Catalog.get_type(f.type_id)["size"] * (BOSS_SCALE if f.boss else 1.0)
 	var color: Color = Catalog.get_type(f.type_id)["color"]
-	if f.side == 1:
-		color = color.lerp(Color.RED, 0.45)
+	if f.side > 0:
+		color = color.lerp(Unit.side_color(f.side), 0.45)
 	radius = size * 0.08
 	lift = HOVER if "flying" in f.tags else 0.0
 	add_child(_pivot)

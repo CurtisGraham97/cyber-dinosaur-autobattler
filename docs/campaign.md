@@ -7,13 +7,13 @@ A run crosses one of three made-up worlds, alone or with a friend. Each world ha
 | `campaign.gd` | The run: map generation, gold, army, shops, enemy strength, saving. **Most balance numbers are constants at the top** |
 | `world_atlas.gd` | The worlds: continents, their layout, order and bosses |
 | `objective.gd` | The five objectives and the boss fight: text, turn limits, rewards |
-| `mission.gd` | Rules of a battle with an objective. Extends `Match`, which 1v1 battles use unchanged |
+| `mission.gd` | Rules of a battle with an objective. Extends `Match`, which online battles use unchanged |
 | `tech.gd` | Army-wide upgrades, and conditions that last until the next boss falls |
 | `mystery.gd` | The scenes at mystery stops: text, choices, odds and effects |
 | `campaign_screen.gd`, `world_map.gd`, `map_icons.gd`, `portraits.gd` | Screens between battles |
 | `mission_view.gd` | Objectives on the board |
 
-`battle.gd` runs every kind of battle. `mission` and `run` are null in a 1v1.
+`battle.gd` runs every kind of battle. `mission` and `run` are null in an online battle.
 
 ## Rules worth knowing
 
@@ -27,7 +27,7 @@ A run crosses one of three made-up worlds, alone or with a friend. Each world ha
 - A bomb goes with any other attachments. Once a battle it hits every enemy next to its dino, without a roll. Flyers drop it and fly on. Anything else goes up with it, for twice the damage, and counts as fallen. Bombs and splash never hurt your own side.
 - Every kind of dino has an ability of its own, and a Primal Implant that improves it, always in stock at tech shops. `scripts/ability.gd` lists them all with their numbers; the rules are in `match.gd`. In a dino's gear the implant is `implant`, with a single tier.
 - Three groups beat each other in a circle, in melee only: packs (raptor, compy) beat titans (T-rex, spino, brachio), titans beat plated dinos (stego, ankylo), and those beat packs. The groups are `GROUPS` in `catalog.gd` and the numbers `SWARM`, `CRUSH` and `SPIKED_HIDE` in `match.gd`. Small changes to them swing battles a lot.
-- Once the computer has activated all its dinos it starts again, if you still have some left. The turn ends when yours are done. 1v1 battles don't do this (`cycles` in `match.gd`).
+- Once the computer has activated all its dinos it starts again, if you still have some left. The turn ends when yours are done. Online battles don't do this (`cycles` in `match.gd`).
 - The run saves after every step on the map. Quitting during a fight restarts that fight.
 
 ## The battle map
@@ -45,7 +45,7 @@ W, A, S and D move the view and the scroll wheel zooms towards the mouse. If a d
 
 ## Biomes
 
-Each continent's `biome` in `world_atlas.gd` chooses how its battlefields look. It changes nothing else: every biome has the same five kinds of ground, with the same rules. Continents without one, and 1v1, use the meadow. The first continent of every world is always the meadow.
+Each continent's `biome` in `world_atlas.gd` chooses how its battlefields look. It changes nothing else: every biome has the same five kinds of ground, with the same rules. Continents without one, and online battles, use the meadow. The first continent of every world is always the meadow.
 
 | Biome | Ossara | Gondra | Velucia | Trees are |
 |---|---|---|---|---|
@@ -81,7 +81,7 @@ Rebuilding moves the stops, so runs already saved in that world will look differ
 
 - Each player has their own army (up to 8 dinos), gold and shop stock. The route, lives and army-wide upgrades are shared.
 - Both have to agree on each stop and on a boss's upgrade, and both have to finish at a shop before you leave it.
-- In battle both armies are on the same side. When it is your side's turn, either player can act. Either can drive the convoy.
+- In battle both armies are on the same side. The players take turns to activate a dino when it is your side's go, until one of them has none left. Either can drive the convoy, which counts as their go.
 - Enemies are 1.8 times as strong, and bosses have 1.7 times the health. Both players get the full reward.
 - The host's PC runs the game (`scripts/net/coop_game.gd`) and keeps the save, separate from the solo one. The guest only sends requests, and everything it receives is checked before use.
 - If the guest's connection drops, battles pause until they are back.
@@ -101,4 +101,4 @@ godot --headless --path . --script tests/simulate_runs.gd -- strike 1 3
 godot --headless --path . --script tests/simulate_runs.gd -- strike+herd 1 3
 ```
 
-Don't run `test_campaign.gd` and `test_screens.gd` at the same time: they share a save file. `test_coop.gd` plays both sides of a co-op run on one PC with a stand-in for the relay. The simulations play whole runs with a simple bot, for judging difficulty.
+Don't run `test_campaign.gd` and `test_screens.gd` at the same time: they share a save file. `test_coop.gd` plays both sides of a co-op run on one PC with a stand-in for the relay. `test_party.gd` does the same for battles between two to six players. The simulations play whole runs with a simple bot, for judging difficulty.

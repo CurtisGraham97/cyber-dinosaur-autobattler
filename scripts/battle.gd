@@ -3,8 +3,9 @@ extends Node2D
 # Runs the game: deploying, then showing each battle and passing the player's commands to
 # the rules in Match. In a campaign, CampaignScreen takes over between battles (Phase.MAP),
 # and the battles themselves are Missions. Online, commands go to the host's game instead,
-# and what it sends back is played in order from _inbox. An online game is either a 1v1
-# battle or a co-op campaign (`coop`), where both players are on side 0.
+# and what it sends back is played in order from _inbox. An online game is either a battle
+# between two to six players, in teams or not, or a co-op campaign (`coop`), where both players
+# are on side 0.
 
 # WAITING and OVER are online only: army chosen and waiting for the other player's, and
 # looking at the result.
@@ -21,7 +22,6 @@ const CLOSE_UP := 9.0  # Pixels per metre from which there is room to name weapo
 
 const PREP_HINT := "Click a dino for attachments, drag to move, right-click to sell."
 
-const DEFAULT_HEX := [Vector2i(5, 13), Vector2i(21, 13)]
 
 # Playback, in seconds.
 const STEP_TIME := 0.28
@@ -57,10 +57,10 @@ var units: Array[Unit] = []
 var phase := Phase.MAP
 # Gold to spend on an online army. Solo gold is in the campaign.
 var gold := 0
-# How much both players started with.
+# How much every player started with.
 var _budget := 0
 
-# The campaign, and the battle being deployed for or fought in it. Both null in a 1v1. In
+# The campaign, and the battle being deployed for or fought in it. Both null in an online battle. In
 # co-op they are copies of the host's.
 var run: Campaign
 var mission: Mission
@@ -89,11 +89,14 @@ var _skip_lobby := false
 # The online game being played, or null.
 var online: NetSession
 var coop := false
-# This player's side: 1 only for the guest of a 1v1.
+# This player's side, and where on the map they start. Both are 0 except in an online battle.
 var my_side := 0
-# Which player this is, 0 or 1: the guest is 1.
+var my_seat := 0
+# Which player this is. The host is 0.
 var me := 0
 var player_names := ["You", "Computer"]
+# Which side each player of an online battle is on.
+var teams := [0, 1]
 var time_left := 0.0
 var _time_limit := 0
 # Position of the last update from the host.
@@ -129,12 +132,16 @@ var gear_panel: PanelContainer
 var gear_title: Label
 var stat_card := StatCard.new()
 var gear_buttons := {}
-# Dinos for sale, in a 1v1.
+# Dinos for sale, for an online battle.
 var army_bar := HBoxContainer.new()
 var army_buttons := {}
 # Shown while there are no stats to show.
 var panel_hint: Label
-var clock_label: Label
+# Whose turn it is: everyone in order, and a plate that drops when it is this player's.
+var rail := TurnRail.new()
+var turn_plate := TurnPlate.new()
+# Whether the last go was this player's too.
+var _was_mine := false
 var screen := CampaignScreen.new()
 var lobby := Lobby.new()
 var menu := PauseMenu.new()
@@ -215,11 +222,11 @@ func _build_ui() -> void:
 	fight_button = _place_button(ui, Rect2(1010, 616, 252, 52), _on_fight_pressed, true)
 	map_button = _place_button(ui, Rect2(1010, 674, 176, 40), _on_map_pressed)
 
-	clock_label = Rig.heading(ui, "", 34, Rig.GOLD)
-	clock_label.position = Vector2(1150, 12)
-	clock_label.custom_minimum_size.x = 114
-	clock_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	clock_label.add_theme_stylebox_override("normal", Rig.plate_style(Vector2(16, 10)))
+	rail.position = Vector2(16, 10)
+	rail.size = Vector2(1248, TurnRail.TALL)
+	rail.hide()
+	ui.add_child(turn_plate)
+	ui.add_child(rail)
 
 	gear_panel = _add_plate(ui, Vector2(10, 8))
 	gear_panel.position = Vector2(550, 12)
@@ -271,13 +278,6 @@ func _place_button(ui: Node, rect: Rect2, action: Callable, primary := false) ->
 	return button
 
 
-func _in_cols(hex: Vector2i, cols: Vector2i) -> bool:
-	return hex.x >= cols.x and hex.x <= cols.y
-
-
-func _my_cols() -> Vector2i:
-	return Terrain.PLAYER_COLS if my_side == 0 else Terrain.ENEMY_COLS
-
 
 func _can_deploy(hex: Vector2i, id: String) -> bool:
 	if mission != null and (mission.obstacles.has(hex) or wave.any(func(entry: Dictionary) -> bool: return entry["hex"] == hex)):
@@ -286,12 +286,33 @@ func _can_deploy(hex: Vector2i, id: String) -> bool:
 		var rows := Mission.rows_for(me, run.players)
 		if hex.y < rows.x or hex.y > rows.y:
 			return false
-	return _in_cols(hex, _my_cols()) and terrain.can_stand(hex, Catalog.tags(id))
+	return terrain.in_zone(hex, my_seat) and terrain.can_stand(hex, Catalog.tags(id))
 
 
-# Whether this player commands a dino. Only a co-op partner's are friendly but not theirs.
+# Whether this player commands a dino. A team mate's are friendly but not theirs.
 func _is_mine(f: Fighter) -> bool:
-	return f.side == my_side and (not coop or f.owner in [me, Fighter.ANYONE])
+	return f.side == my_side and f.owner in [me, Fighter.ANYONE]
+
+
+# A player's name, given a number that may have come from another computer.
+func _name_of(player: int) -> String:
+	return player_names[player] if player >= 0 and player < player_names.size() else "Someone"
+
+
+# Who is on a side, such as "Ann" or "Blue team (Ann, Ben)".
+func _side_name(side: int) -> String:
+	var who := range(teams.size()).filter(func(p: int) -> bool: return teams[p] == side).map(_name_of)
+	return who[0] if who.size() == 1 else "%s team (%s)" % [Unit.SIDE_NAMES[side], ", ".join(who)]
+
+
+# The other player of a game for two, or everyone else.
+func _others() -> String:
+	return player_names[1 - me] if player_names.size() == 2 else "the others"
+
+
+# Whether this player is only looking on: none of the dinos left in an online battle are theirs.
+func _is_watching() -> bool:
+	return online != null and not coop and phase == Phase.BATTLE and not game.fighters.any(func(f: Fighter) -> bool: return f.alive() and f.owner == me)
 
 
 # Whether the dragged unit can go on drag_hex, swapping with any unit already there.
@@ -514,14 +535,14 @@ func _bring_into_view(u: Unit) -> void:
 		await _wait(log(way / FAR) / GLIDE + 0.05)
 
 
-# The empty hex closest to `wanted` that suits a dino, within a range of columns.
+# The empty hex closest to `wanted` that suits a dino, where this player can deploy.
 # Dinos that water slows down are kept out of it.
-func _free_hex(wanted: Vector2i, cols: Vector2i, id: String) -> Vector2i:
+func _free_hex(wanted: Vector2i, id: String) -> Vector2i:
 	var tags := Catalog.tags(id)
 	var best := wanted
 	var best_d := INF
 	for hex in terrain.cells:
-		if not _in_cols(hex, cols) or occupied.has(hex) or not terrain.can_stand(hex, tags) or terrain.move_cost(hex, tags) > 1:
+		if not terrain.in_zone(hex, my_seat) or occupied.has(hex) or not terrain.can_stand(hex, tags) or terrain.move_cost(hex, tags) > 1:
 			continue
 		var d := Hex.center(hex).distance_squared_to(Hex.center(wanted))
 		if d < best_d:
@@ -530,7 +551,7 @@ func _free_hex(wanted: Vector2i, cols: Vector2i, id: String) -> Vector2i:
 	return best
 
 
-# The last button: retreat, or in a 1v1 resign, or leave.
+# The last button: retreat, or in an online battle resign, or leave.
 func _on_map_pressed() -> void:
 	if online == null:
 		if busy or phase != Phase.BATTLE:
@@ -541,8 +562,13 @@ func _on_map_pressed() -> void:
 		else:
 			_resign_asked = true
 			status_label.text = "Retreating counts as a defeat and costs a life. Press Retreat again to go."
-	elif phase != Phase.BATTLE:
+	elif phase != Phase.BATTLE or _is_watching() and not online.is_host:
 		_leave()
+	elif _is_watching():
+		if _resign_asked:
+			_leave()
+		_resign_asked = true
+		status_label.text = "You are hosting, so leaving ends the battle for everyone. Press Leave again to go."
 	elif not _resign_asked:
 		_resign_asked = true
 		status_label.text = "Retreating counts as a defeat, and your partner has to agree. Press Retreat again to ask." if coop else "Press Resign again to give up."
@@ -624,6 +650,8 @@ func _sync_units() -> void:
 
 func _spawn_unit(entry: Dictionary, side: int) -> void:
 	var fighter := Fighter.new(entry, side)
+	if online != null and not coop:
+		fighter.owner = me
 	if mission != null and side == 0 and entry["id"] != "convoy":
 		Tech.apply(run.tech, fighter)
 	_show_fighter(fighter)
@@ -632,15 +660,23 @@ func _spawn_unit(entry: Dictionary, side: int) -> void:
 func _show_fighter(fighter: Fighter) -> void:
 	var u := Unit.new()
 	u.setup(fighter)
-	if coop and fighter.side == 0 and not _is_mine(fighter):
-		u.player = player_names[1 - me]
+	_name_owner(u)
 	var hex := fighter.hex
+	if terrain.players > 2:
+		u.figure.face(Hex.center(terrain.middle()) - Hex.center(hex))
 	occupied[hex] = u
 	board.add_child(u.figure)
 	u.tree_exited.connect(u.figure.queue_free)
 	_place(u, Hex.center(hex), terrain.heights[hex])
 	add_child(u)
 	units.append(u)
+
+
+# Say whose a dino is, unless it is this player's or there is only one other it could be.
+func _name_owner(u: Unit) -> void:
+	var f := u.fighter
+	u.partner = coop
+	u.player = _name_of(f.owner) if online != null and not _is_mine(f) and (f.side == 0 if coop else player_names.size() > 2) else ""
 
 
 func _clear_units() -> void:
@@ -650,6 +686,7 @@ func _clear_units() -> void:
 	occupied.clear()
 	_watched = null
 	board.clear_blood()
+	board.spotlight([])
 
 
 # Online only: every dino and attachment is on sale while choosing an army.
@@ -659,12 +696,12 @@ func _buy_dino(id: String) -> void:
 	if gold < Catalog.cost(id):
 		status_label.text = "Not enough gold."
 		return
-	if roster.size() >= Match.MAX_ARMY:
-		status_label.text = "Roster full. Right-click a unit to sell it."
+	if roster.size() >= Match.army_limit(terrain.players):
+		status_label.text = "Your army is full: %d dinos is the most. Right-click one to sell it." % roster.size()
 		return
 	_drop()
 	gold -= Catalog.cost(id)
-	selected = {"id": id, "hex": _free_hex(DEFAULT_HEX[my_side], _my_cols(), id), "gear": {}}
+	selected = {"id": id, "hex": _free_hex(terrain.muster(my_seat), id), "gear": {}}
 	roster.append(selected)
 	_on_roster_changed()
 
@@ -691,7 +728,7 @@ func _can_fit(item: String) -> bool:
 func _on_fight_pressed() -> void:
 	if phase == Phase.OVER:
 		fight_button.disabled = true
-		status_label.text = "Waiting for %s to agree to a rematch." % player_names[1 - my_side]
+		status_label.text = "Waiting for %s to agree to a rematch." % _others()
 		_tell({"type": "rematch"})
 	elif phase == Phase.BATTLE:
 		if not busy and chosen != -1:
@@ -704,7 +741,7 @@ func _on_fight_pressed() -> void:
 			_start_battle()
 		else:
 			phase = Phase.WAITING
-			status_label.text = "Waiting for %s to finish choosing." % player_names[1 - me]
+			status_label.text = "Waiting for %s to finish choosing." % _others()
 			_update_ui()
 			if coop:
 				_tell({"type": "deploy", "hexes": run.army(me).map(func(i: int) -> Vector2i: return roster[i]["hex"])})
@@ -829,6 +866,7 @@ func _continue() -> void:
 	chosen = -1
 	_show_options()
 	while game.winner == Match.PLAYING and game.side == 1 and not _leaving:
+		_show_turn()
 		for command in Ai.choose(mission):
 			await _play(game.apply(command, 1))
 			if _leaving:
@@ -839,6 +877,7 @@ func _continue() -> void:
 	elif not _leaving:
 		busy = false
 		chosen = game.active
+		_show_turn()
 		_checkpoint = {"state": game.to_state().duplicate(true), "dice": game.dice()}
 		_show_options()
 	if _leaving:
@@ -865,14 +904,12 @@ func _show_options() -> void:
 	_update_interact_button()
 	if busy:
 		board.highlight([])
+		board.spotlight([])
 		return
+	_mark_turn()
 	if chosen == -1:
-		var ready := _yet_to_act()
-		board.highlight([[ready.map(func(f: Fighter) -> Vector2i: return f.hex), READY_COLOR]])
-		status_label.text = "Your turn. Pick a dino (%d left to act)." % ready.size()
-		if coop:
-			status_label.text = "Your side's turn: you or %s can act. Pick a dino (%d left to act)." % [player_names[1 - me], ready.size()] \
-					if not ready.is_empty() else "All your dinos have acted. %s has the rest of the turn." % player_names[1 - me]
+		board.highlight([])
+		status_label.text = "Your turn. Pick a dino (%d left to act)." % _yet_to_act().size()
 		return
 	var f := game.fighters[chosen]
 	if aiming:
@@ -905,6 +942,39 @@ func _show_options() -> void:
 			_attacks_left(f)]
 	if shooting and not foes.is_empty() and game.is_crowded(f, f.hex):
 		status_label.text += " An enemy right beside it spoils its aim."
+
+
+# Put everyone on the rail, whoever is up first.
+func _show_turn() -> void:
+	rail.show_order(game.order().map(func(who: Array) -> Dictionary: return {"key": who, "name": _plate_name(who[0], who[1]), "color": _player_color(who[0], who[1])}))
+
+
+func _plate_name(side: int, player: int) -> String:
+	if mission != null and side == 1:
+		return "Enemy"
+	if online == null:
+		return "You"
+	if player == Fighter.ANYONE:
+		return "Convoy"
+	return _name_of(player) + (" (you)" if player == me else "")
+
+
+# A player's colour is their side's, except that a co-op partner has their own.
+func _player_color(side: int, player: int) -> Color:
+	return Unit.PARTNER_COLOR if coop and side == 0 and not player in [me, Fighter.ANYONE] else Unit.side_color(side)
+
+
+# Light up the dinos that can act now: the one picked, or all there are to pick from.
+func _mark_turn() -> void:
+	if phase != Phase.BATTLE or game.winner != Match.PLAYING:
+		return
+	var up: Array[Fighter] = []
+	var picked := chosen if chosen != -1 else game.active
+	if picked != -1:
+		up = [game.fighters[picked]]
+	elif mission == null or game.side == 0:
+		up = game.fighters.filter(game.can_start)
+	board.spotlight(up.map(func(f: Fighter) -> Vector2i: return f.hex), _player_color(game.side, game.player), picked == -1 and not up.is_empty())
 
 
 # Which of its attacks the chosen dino still has.
@@ -1067,6 +1137,9 @@ func _play(events: Array) -> void:
 		if _leaving:
 			return
 		if event["type"] in ["moved", "attacked", "bombed", "bristled", "healed", "devoured", "pounced", "spat"]:
+			var f := units[event["unit"]].fighter
+			if f.alive():
+				board.spotlight([f.hex], _player_color(f.side, f.owner))
 			await _bring_into_view(units[event["unit"]])
 		match event["type"]:
 			"turn":
@@ -1087,6 +1160,8 @@ func _play(events: Array) -> void:
 				await _play_pounce(units[event["unit"]], event["path"])
 			"spat":
 				await _play_spit(units[event["unit"]], units[event["target"]], event["caught"])
+			"withdrew":
+				await _play_withdrawal(event)
 			"arrived":
 				_show_fighter(game.fighters[event["unit"]])
 				status_label.text = "Enemy reinforcements!"
@@ -1101,6 +1176,19 @@ func _play(events: Array) -> void:
 		if mission != null:
 			mission_view.refresh(units)
 			_update_ui()
+
+
+# A player is out of an online battle.
+func _play_withdrawal(event: Dictionary) -> void:
+	status_label.text = "%s out of the battle. %s" % ["You are" if event["player"] == me else "%s is" % _name_of(event["player"]),
+			"Their dinos leave the field." if event["heir"] == -1 else "You command their dinos now." if event["heir"] == me else "%s commands their dinos now." % _name_of(event["heir"])]
+	for i in event["units"]:
+		units[i].visible = false
+		units[i].figure.visible = false
+	for u in units:
+		_name_owner(u)
+	_update_ui()
+	await _wait(PAUSE * 3.0)
 
 
 func _play_move(u: Unit, path: Array) -> void:
@@ -1311,6 +1399,8 @@ func _receive(message: Dictionary) -> void:
 # Returns false if the message makes no sense.
 func _handle(message: Dictionary) -> bool:
 	match message["type"]:
+		"lobby":
+			return _on_lobby(message)
 		"setup":
 			return _on_setup(message)
 		"start":
@@ -1326,29 +1416,50 @@ func _handle(message: Dictionary) -> bool:
 		"over":
 			return _on_over(message)
 		"notice":
-			_on_notice(message["code"])
+			_on_notice(message["code"], message["player"])
 		"closed":
 			_leave_online()
+	return true
+
+
+# Whether a message about some players makes sense: their names, their teams and which is this one.
+static func _are_players(message: Dictionary) -> bool:
+	var count: int = message["names"].size()
+	return count >= 1 and count <= Match.MAX_PLAYERS and message["names"].all(func(n: Variant) -> bool: return n is String) \
+			and message["teams"].size() == count and message["teams"].all(func(n: Variant) -> bool: return n is int and n >= 0 and n < Match.MAX_PLAYERS) \
+			and message["you"] >= 0 and message["you"] < count and message["budget"] >= HostGame.MIN_GOLD and message["budget"] <= HostGame.MAX_GOLD
+
+
+# Gathering for a battle, or back there from one.
+func _on_lobby(message: Dictionary) -> bool:
+	if not _are_players(message) or not is_instance_valid(lobby.session):
+		return false
+	if online != null:
+		_leave_online()
+	message["names"] = message["names"].map(func(n: String) -> String: return Wire.clean_name(n))
+	message["note"] = message["note"].left(60)
+	lobby.show_party(message)
 	return true
 
 
 # Choose an army on the host's map.
 func _on_setup(message: Dictionary) -> bool:
 	var names: Array = message["names"]
-	if names.size() != 2 or not names.all(func(n: Variant) -> bool: return n is String) \
-			or message["budget"] < HostGame.MIN_GOLD or message["budget"] > HostGame.MAX_GOLD:
+	if not _are_players(message) or names.size() < 2 or message["teams"].min() == message["teams"].max():
 		return false
 	# Coming back after a dropped connection: keep the army chosen so far.
 	var same_map: bool = online != null and phase in [Phase.PREP, Phase.WAITING] and terrain.to_bytes() == message["terrain"]
-	if not same_map and not terrain.load_bytes(message["terrain"]):
+	if not same_map and not terrain.load_bytes(message["terrain"], names.size()):
 		return false
 	# Coming from the title. A returning guest keeps what is on the board.
 	if online == null:
 		_clear_mission()
 		screen.hide()
 	online = lobby.session
-	my_side = online.side()
-	me = my_side
+	me = message["you"]
+	teams = message["teams"]
+	my_side = teams[me]
+	my_seat = HostGame.seats(teams)[me]
 	player_names = names.map(func(n: String) -> String: return Wire.clean_name(n))
 	_time_limit = message["seconds"]
 	lobby.hide()
@@ -1362,27 +1473,34 @@ func _on_setup(message: Dictionary) -> bool:
 		wave.clear()
 		board.highlight([])
 		terrain.biome = Biome.DEFAULT
-		board.build(terrain)
+		var seats := HostGame.seats(teams)
+		board.build(terrain, range(seats.size()).map(func(seat: int) -> int: return teams[seats.find(seat)]))
+		if terrain.players > 2:
+			board.view_from(terrain.home(my_seat))
 		_sync_units()
-	status_label.text = "You are %s. Choose and place your dinos, then press Ready." % ["blue, on the left", "red, on the right"][my_side]
+	var place := ("on the left" if my_seat == 0 else "on the right") if terrain.players == 2 else "at the bottom"
+	status_label.text = "You are %s, %s. Choose and place your dinos, then press Ready." % [Unit.SIDE_NAMES[my_side].to_lower(), place]
 	_update_ui()
 	return true
 
 
-# Both armies are chosen, or the guest is coming back to a battle.
+# All the armies are chosen, or a guest is coming back to a battle.
 func _on_start(message: Dictionary) -> bool:
 	var armies: Array = message["armies"]
-	if online == null or coop or armies.size() != 2:
+	if online == null or coop or armies.size() != teams.size():
 		return false
-	for side in 2:
-		if Match.check_army(armies[side], side, terrain, _budget) != "":
+	var seats := HostGame.seats(teams)
+	for player in armies.size():
+		if Match.check_army(armies[player], seats[player], terrain, _budget) != "":
 			return false
 	_clear_units()
-	game = Match.new(terrain, 0)
-	for side in 2:
-		for entry in armies[side]:
-			_spawn_unit(entry, side)
-			game.add(units[-1].fighter)
+	game = Match.new(terrain, 0, teams.max() + 1)
+	for player in armies.size():
+		for entry in armies[player]:
+			var f := Fighter.new(entry, teams[player])
+			f.owner = player
+			_show_fighter(f)
+			game.add(f)
 	return _begin_at(message)
 
 
@@ -1394,6 +1512,7 @@ func _begin_at(message: Dictionary) -> bool:
 	for i in range(units.size(), game.fighters.size()):
 		_show_fighter(game.fighters[i])
 	for u in units:
+		_name_owner(u)
 		_place(u, Hex.center(u.fighter.hex), terrain.heights[u.fighter.hex])
 		u.refresh_health()
 		u.visible = u.fighter.alive()
@@ -1406,6 +1525,7 @@ func _begin_at(message: Dictionary) -> bool:
 			_bleed(u, 0.0)
 	phase = Phase.BATTLE
 	_seq = message["seq"]
+	_was_mine = false
 	_update_ui()
 	if mission != null:
 		mission_view.refresh(units)
@@ -1431,8 +1551,9 @@ func _on_run(message: Dictionary) -> bool:
 		_clear_mission()
 	online = lobby.session
 	coop = true
-	me = online.side()
+	me = 0 if online.is_host else 1
 	my_side = 0
+	my_seat = 0
 	_time_limit = 0
 	player_names = names.map(func(n: String) -> String: return Wire.clean_name(n))
 	lobby.hide()
@@ -1496,18 +1617,25 @@ func _on_update(message: Dictionary) -> bool:
 
 # Let this player act if it is their turn.
 func _take_turn() -> void:
-	var partner: bool = coop and game.active != -1 and not _is_mine(game.fighters[game.active])
-	busy = game.side != my_side or game.winner != Match.PLAYING or partner
+	busy = game.winner != Match.PLAYING or game.side != my_side or not game.player in [me, Fighter.ANYONE]
 	chosen = -1 if busy else game.active
 	if not busy and chosen == -1:
 		Sound.play("turn")
+		if not _was_mine and not instant:
+			turn_plate.drop("Your turn", "%d left to act" % _yet_to_act().size(), _player_color(my_side, me))
+	_was_mine = not busy
+	_show_turn()
 	_show_options()
 	if busy:
-		status_label.text = "The enemy's turn." if coop and not partner else "%s's turn." % player_names[1 - me]
+		_mark_turn()
+		status_label.text = "The enemy's turn." if coop and game.side == 1 else "%s's turn." % _name_of(game.player)
+		if _is_watching():
+			status_label.text += " You are out of the battle, but can stay and watch."
+			map_button.text = "Leave"
 
 
 func _on_over(message: Dictionary) -> bool:
-	if online == null or coop or phase != Phase.BATTLE:
+	if online == null or coop or phase != Phase.BATTLE or message["winner"] != Match.DRAW and not message["winner"] in teams:
 		return false
 	phase = Phase.OVER
 	if message["winner"] != Match.DRAW:
@@ -1515,9 +1643,11 @@ func _on_over(message: Dictionary) -> bool:
 	busy = true
 	chosen = -1
 	_show_options()
-	var them: String = player_names[1 - my_side]
+	var them: String = _others()
 	if message["winner"] == Match.DRAW:
-		status_label.text = "Out of turns. It's a draw."
+		status_label.text = "Out of turns. It's a draw." if game.turn == Match.MAX_TURNS else "Nobody is left standing. It's a draw."
+	elif player_names.size() > 2:
+		status_label.text = "%s! %s won the battle." % (["Victory", "You" if teams.count(my_side) == 1 else "Your team"] if message["winner"] == my_side else ["Defeat", _side_name(message["winner"])])
 	elif message["winner"] == my_side:
 		var reasons := {"resign": "%s resigned. " % them, "time": "%s ran out of time. " % them, "left": "%s didn't come back. " % them}
 		status_label.text = "%sYou win!" % reasons.get(message["reason"], "")
@@ -1534,16 +1664,19 @@ func _say(text: String) -> void:
 	screen.set_notice(text)
 
 
-func _on_notice(code: String) -> void:
-	var them: String = player_names[1 - me]
+func _on_notice(code: String, about: int) -> void:
+	var them := _name_of(about)
 	match code:
 		"ready":
-			if phase == Phase.PREP:
+			if phase == Phase.PREP or phase == Phase.WAITING and player_names.size() > 2:
 				status_label.text = "%s is ready." % them
 		"retreat":
 			status_label.text = "%s wants to retreat, which counts as a defeat. To agree, press Retreat twice." % them
 		"rematch":
 			status_label.text = "%s wants a rematch." % them
+		"left":
+			if phase == Phase.OVER:
+				_say("%s left." % them)
 		"dropped":
 			_say("%s lost connection. Waiting for them to return..." % them)
 		"returned":
@@ -1565,6 +1698,7 @@ func _leave_online() -> void:
 	coop = false
 	run = null
 	my_side = 0
+	my_seat = 0
 	me = 0
 	busy = false
 	_go_to_title()
@@ -1592,7 +1726,9 @@ func _on_menu_toggled(on: bool) -> void:
 		risk = "Leaving ends the game for both of you. The host can carry on from the last stop later."
 	elif online != null:
 		note = "The game goes on while this is open."
-		risk = "Leaving ends the battle for both of you." if phase != Phase.OVER else ""
+		if phase != Phase.OVER:
+			risk = "Leaving ends the battle for both of you." if player_names.size() == 2 else "You are hosting, so leaving ends the battle for everyone." if online.is_host \
+					else "You can't come back once you leave. A team mate gets your dinos, if you have one."
 	menu.offer(solo != null, online != null or lobby.visible or not screen.at_title, note, risk)
 
 
@@ -1654,9 +1790,11 @@ func _process(delta: float) -> void:
 		Sound.fight(mission.objective if mission != null else "")
 	elif phase == Phase.OVER:
 		Sound.music("title")
-	clock_label.visible = online != null and phase == Phase.BATTLE and _time_limit > 0
-	if clock_label.visible:
-		clock_label.text = "%d s" % mini(ceili(time_left), _time_limit)
+	rail.visible = phase == Phase.BATTLE and not rail.plates.is_empty()
+	rail.left = time_left
+	rail.limit = _time_limit if online != null else 0
+	if turn_plate.visible and (phase != Phase.BATTLE or busy):
+		turn_plate.lift()
 
 
 func _wait(seconds: float) -> void:
@@ -1704,7 +1842,10 @@ func _update_ui() -> void:
 		info_label.text = "" if mission == null else "%s, %s" % [Objective.get_type(mission.objective)["name"], run.land()["name"]]
 		progress_label.text = mission.progress() if mission != null and phase == Phase.BATTLE else ""
 	else:
-		info_label.text = "%s vs %s" % player_names
+		var sides := {}
+		for side: int in teams:
+			sides[side] = Unit.SIDE_NAMES[side]
+		info_label.text = "%s vs %s" % player_names if player_names.size() == 2 else "Free for all" if sides.size() == teams.size() else " vs ".join(sides.values())
 		progress_label.text = "Gold %d" % gold if phase == Phase.PREP else ""
 	turn_label.text = "Turn %d of %d" % [game.turn, Match.MAX_TURNS if mission == null else mission.turn_limit] if phase == Phase.BATTLE else ""
 	army_bar.visible = _buying()
@@ -1714,6 +1855,8 @@ func _update_ui() -> void:
 		army_buttons[id].disabled = phase != Phase.PREP or gold < Catalog.cost(id)
 	# Leave room for the attachments panel beside it.
 	hud.custom_minimum_size.x = 506.0 if _buying() else 700.0
+	# The rail goes above it.
+	hud.position.y = 70.0 if phase == Phase.BATTLE else 12.0
 	_update_interact_button()
 	map_button.visible = online != null or phase == Phase.BATTLE
 	fight_button.disabled = phase == Phase.WAITING or phase == Phase.BATTLE and (busy or chosen == -1)
@@ -1723,13 +1866,13 @@ func _update_ui() -> void:
 		map_button.disabled = busy
 	elif phase != Phase.MAP:
 		fight_button.text = {Phase.PREP: "Ready", Phase.WAITING: "Ready", Phase.BATTLE: "End activation", Phase.OVER: "Rematch"}[phase]
-		map_button.text = "Leave" if phase != Phase.BATTLE else "Retreat" if coop else "Resign"
+		map_button.text = "Leave" if phase != Phase.BATTLE or _is_watching() else "Retreat" if coop else "Resign"
 		map_button.disabled = false
 	board.show_zones(phase == Phase.PREP)
 	_update_gear_panel()
 
 
-# Whether an army for a 1v1 is being chosen.
+# Whether an army for an online battle is being chosen.
 func _buying() -> bool:
 	return online != null and not coop and phase in [Phase.PREP, Phase.WAITING]
 
@@ -1748,13 +1891,13 @@ func _update_stat_card() -> void:
 				u = other
 	var whose := ""
 	if u != null:
-		whose = "Enemy" if u.fighter.side != my_side else "%s's" % u.player if u.player != "" else "Yours"
+		whose = "%s's" % u.player if u.player != "" else "Enemy" if u.fighter.side != my_side else "Yours"
 	stat_card.show_unit(u, whose, _buying())
 	panel_hint.visible = u == null and not _buying()
 	# The dinos for sale take up the control panel, so sit above it, away from this player's side.
 	stat_card.position = Vector2(16, 610)
 	if _buying():
-		stat_card.position = Vector2(16.0 if my_side == 1 else 1264.0 - stat_card.size.x, 588.0 - stat_card.size.y)
+		stat_card.position = Vector2(16.0 if my_seat == 1 and terrain.players == 2 else 1264.0 - stat_card.size.x, 588.0 - stat_card.size.y)
 
 
 func _update_gear_panel() -> void:

@@ -74,7 +74,7 @@ func receive(side: int, message: Dictionary) -> void:
 					game.forfeit(0)
 					_finish()
 				else:
-					_notice(1 - side, "retreat")
+					_notice(1 - side, "retreat", side)
 
 
 func tick(delta: float) -> void:
@@ -87,21 +87,21 @@ func tick(delta: float) -> void:
 		_apply(Ai.choose_next(game))
 
 
-func guest_dropped(_own_fault := true) -> void:
+func guest_dropped(player: int, _own_fault := true) -> void:
 	if not paused:
 		paused = true
-		_notice(0, "dropped")
+		_notice(0, "dropped", player)
 
 
-func guest_returned() -> void:
+func guest_returned(player: int) -> void:
 	paused = false
-	_notice(0, "returned")
+	_notice(0, "returned", player)
 	_send_run(1)
 	if stage == "deploy":
 		_hexes[1] = null
 		_send_mission(1)
 		if _hexes[0] != null:
-			_notice(1, "ready")
+			_notice(1, "ready", 0)
 	elif stage == "battle":
 		_send_mission(1)
 		_send_begin(1)
@@ -173,11 +173,11 @@ func _receive_deploy(side: int, hexes: Array) -> void:
 		return
 	var dinos := run.army(side).map(func(i: int) -> Dictionary: return run.roster[i])
 	if not game.can_seat(dinos, hexes, _placed, run.players):
-		_notice(side, "bad_army")
+		_notice(side, "bad_army", side)
 		return
 	_hexes[side] = hexes
 	if _hexes[1 - side] == null:
-		_notice(1 - side, "ready")
+		_notice(1 - side, "ready", side)
 		return
 
 	for player in 2:
@@ -200,7 +200,8 @@ func _receive_deploy(side: int, hexes: Array) -> void:
 func _receive_command(side: int, seq: int, command: Dictionary) -> void:
 	if stage != "battle":
 		return
-	if paused or seq != _seq or game.check(command, 0) != "" or not game.fighters[command["unit"]].owner in [side, Fighter.ANYONE]:
+	# The two of them activate a dino each in turn, which the rules keep track of.
+	if paused or seq != _seq or not game.player in [side, Fighter.ANYONE] or game.check(command, 0) != "":
 		# Send the true position, in case the player's copy has gone astray.
 		_send_update(side, [])
 		return

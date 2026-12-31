@@ -14,6 +14,11 @@ const YAW := 15.0
 const PITCH := 45.0
 const MAX_ZOOM := 24.0  # In pixels per metre. The other limit is the whole map.
 const OPEN_ZOOM := 1.4  # How much closer than the whole map a battle opens.
+const RING_ZOOM := 7.5  # The same for maps for more than two, which are bigger. In pixels per metre.
+const SUNLIGHT := 1.3
+const SKYLIGHT := 0.65
+const DIM := 0.68  # How much light is left while someone is picking a dino.
+const BEAM := 13.0  # Metres tall.
 const PLAYER_COLOR := Color(0.2, 0.8, 1.0)
 const ENEMY_COLOR := Color(1.0, 0.3, 0.3)
 const NO_HEX := Vector2i(-99, -99)
@@ -43,6 +48,10 @@ var _biome := ""
 var _tiles := Node3D.new()
 var _zones := Node3D.new()
 var _highlights := Node3D.new()
+var _lights := Node3D.new()
+var _sun := DirectionalLight3D.new()
+var _air := Environment.new()
+var _dimming: Tween
 var _blood := Node3D.new()
 var _marker := MeshInstance3D.new()
 
@@ -52,21 +61,21 @@ func _ready() -> void:
 	camera.far = 500.0
 	add_child(camera)
 
-	var sun := DirectionalLight3D.new()
+	var sun := _sun
 	sun.rotation_degrees = Vector3(-50, -65, 0)
 	sun.light_color = Color(1.0, 0.95, 0.87)
-	sun.light_energy = 1.3
+	sun.light_energy = SUNLIGHT
 	sun.shadow_enabled = true
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 	sun.directional_shadow_max_distance = 400.0
 	add_child(sun)
 
-	var env := Environment.new()
+	var env := _air
 	env.background_mode = Environment.BG_COLOR
 	env.background_color = Color(0.07, 0.06, 0.13)
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color(0.72, 0.72, 0.95)
-	env.ambient_light_energy = 0.65
+	env.ambient_light_energy = SKYLIGHT
 	var world := WorldEnvironment.new()
 	world.environment = env
 	add_child(world)
@@ -75,6 +84,7 @@ func _ready() -> void:
 	add_child(_tiles)
 	add_child(_zones)
 	add_child(_highlights)
+	add_child(_lights)
 	add_child(_blood)
 	add_child(effects)
 	_marker.mesh = _ring_mesh(0.72, 1.0)
@@ -83,8 +93,9 @@ func _ready() -> void:
 	add_child(_marker)
 
 
-# Lay out the tiles for a map and point the camera at it.
-func build(p_terrain: Terrain) -> void:
+# Lay out the tiles for a map and point the camera at it. `zone_sides` is which side starts in
+# each of its starting places.
+func build(p_terrain: Terrain, zone_sides := [0, 1]) -> void:
 	terrain = p_terrain
 	for child in _tiles.get_children() + _zones.get_children():
 		child.queue_free()
@@ -104,10 +115,21 @@ func build(p_terrain: Terrain) -> void:
 	for type in placed:
 		_tiles.add_child(_multimesh(_meshes[type], placed[type]))
 
-	for zone in [[Terrain.PLAYER_COLS, PLAYER_COLOR], [Terrain.ENEMY_COLS, ENEMY_COLOR]]:
-		var hexes := terrain.cells.keys().filter(func(hex: Vector2i) -> bool: return hex.x >= zone[0].x and hex.x <= zone[0].y and not terrain.cut_off.has(hex))
-		_zones.add_child(rings(hexes, Color(zone[1], 0.55), 0.88, 0.95, 0.08))
+	for seat in terrain.players:
+		var hexes := terrain.cells.keys().filter(func(hex: Vector2i) -> bool: return terrain.in_zone(hex, seat) and not terrain.cut_off.has(hex))
+		_zones.add_child(rings(hexes, Color(Unit.side_color(zone_sides[seat]), 0.55), 0.88, 0.95, 0.08))
 	_fit_camera()
+
+
+# Turn the map so that a hex is at the bottom, and look there.
+func view_from(hex: Vector2i) -> void:
+	var way := Hex.center(hex) - Hex.center(terrain.middle())
+	yaw = rad_to_deg(atan2(-way.x, way.y))
+	_measure()
+	zoom = maxf(_whole_map_zoom() * OPEN_ZOOM, RING_ZOOM)
+	_centre = _bounds.get_center()
+	_aim()
+	pan(way_to(hex_top(hex)))
 
 
 func show_zones(on: bool) -> void:
@@ -123,6 +145,42 @@ func highlight(groups: Array) -> void:
 	for group in groups:
 		if not group[0].is_empty():
 			_highlights.add_child(rings(group[0], group[1], group[2] if group.size() > 2 else 0.0, group[3] if group.size() > 2 else 0.9, 0.2))
+
+
+# Ring some hexes and stand a beam of light on each, to show who can act. Replaces the previous
+# ones. With `dim`, everything else gets a little darker.
+func spotlight(hexes: Array, color := Color.WHITE, dim := false) -> void:
+	for child in _lights.get_children():
+		child.queue_free()
+	if not hexes.is_empty():
+		_lights.add_child(rings(hexes, Color(color, 0.95), 0.84, 1.0, 0.3))
+		var beams := _multimesh(_beam_mesh(), hexes.map(func(hex: Vector2i) -> Transform3D: return Transform3D(Basis.IDENTITY, hex_top(hex))))
+		var glow := _flat_material(color)
+		glow.vertex_color_use_as_albedo = true
+		glow.cull_mode = BaseMaterial3D.CULL_BACK
+		beams.material_override = glow
+		beams.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_lights.add_child(beams)
+	if _dimming != null:
+		_dimming.kill()
+	var share := DIM if dim else 1.0
+	_dimming = create_tween().set_parallel()
+	_dimming.tween_property(_sun, "light_energy", SUNLIGHT * share, 0.3)
+	_dimming.tween_property(_air, "ambient_light_energy", SKYLIGHT * share, 0.3)
+
+
+# The sides of a hexagonal column that fades out towards the top.
+func _beam_mesh() -> Mesh:
+	var tool := SurfaceTool.new()
+	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for k in 6:
+		var a := at(Vector2.from_angle(PI / 6.0 + PI / 3.0 * k) * Hex.RADIUS * 0.92, 0.3)
+		var b := at(Vector2.from_angle(PI / 6.0 + PI / 3.0 * (k + 1)) * Hex.RADIUS * 0.92, 0.3)
+		var up := Vector3(0, BEAM, 0)
+		for corner: Vector3 in [a, a + up, b + up, a, b + up, b]:
+			tool.set_color(Color(1, 1, 1, 0.5 if corner.y < 1.0 else 0.0))
+			tool.add_vertex(corner)
+	return tool.commit()
 
 
 # A flat ring on each of some hexes; inner and outer are fractions of the hex radius, and

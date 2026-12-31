@@ -5,8 +5,11 @@ extends RefCounted
 # after them, up to its move in all. Anything else it does (a bomb, its ability, an objective)
 # takes the place of both attacks, except that a pounce is only its melee attack and a spit
 # only its ranged one. When every dino has been activated a new
-# turn starts, and the other side goes first. A side that `cycles` doesn't wait for that: once
+# turn starts, and the next side goes first. A side that `cycles` doesn't wait for that: once
 # all of its dinos have been activated they start again, for as long as the other side has some left.
+#
+# There can be up to six sides, each against all the others. A side can be several players, who
+# each command the dinos they own: they activate one each in turn, for as long as they have any.
 #
 # Everything happens through commands, so that a player, the computer or a remote client
 # are all held to the same rules:
@@ -20,8 +23,11 @@ extends RefCounted
 
 const MAX_TURNS := 20
 const PLAYING := -1
-const DRAW := 2
+const DRAW := -2
+const MAX_PLAYERS := 6
 const MAX_ARMY := 12
+# With more players than two, by how many. It keeps a turn from taking all night.
+const ARMY_LIMITS := {3: 10, 4: 8, 5: 6, 6: 6}
 const MAX_USED := 99  # More than any dino can move, for checking states.
 
 const CHARGE_MOVE := 2  # Extra hexes a charging dino can move.
@@ -42,13 +48,17 @@ const BRISTLE_REFLECT := 0.5
 const SWARM := 0.05
 const CRUSH := 0.1
 const SPIKED_HIDE := 0.1
-const BLAST_RADIUS := 1  # Of bombs and splash damage, in hexes. They only hurt the other side.
+const BLAST_RADIUS := 1  # Of bombs and splash damage, in hexes. They only hurt enemies.
 const NOWHERE := Vector2i(-99, -99)
 const BOMB_LAYERS := {"shield": 1.0, "armour": 1.0, "flesh": 1.0}
 
 var terrain: Terrain
 var fighters: Array[Fighter] = []
+# How many sides there are. Some can be empty.
+var sides := 2
+# The side to act, and which of its players.
 var side := 0
+var player := 0
 var turn := 0
 # The dino part-way through its activation, or -1.
 var active := -1
@@ -59,18 +69,29 @@ var roller := Callable()
 # Hexes nobody can stand on or walk through. Always empty online.
 var obstacles := {}
 
-# Which sides activate their dinos again while the other still has some to activate.
+# Which sides activate their dinos again while the other still has some to activate. Only for
+# battles between two.
 var cycles := [false, false]
 
 var _first_side := 0
+# The player of each side who acted last.
+var _last := [-1, -1]
 # The side that has started again this turn, or -1.
 var _lapped := -1
 var _rng := RandomNumberGenerator.new()
 
 
-func _init(p_terrain: Terrain, dice_seed: int) -> void:
+func _init(p_terrain: Terrain, dice_seed: int, p_sides := 2) -> void:
 	terrain = p_terrain
 	_rng.seed = dice_seed
+	sides = p_sides
+	_last.resize(sides)
+	_last.fill(-1)
+
+
+# The most dinos each of a number of players can field.
+static func army_limit(players: int) -> int:
+	return ARMY_LIMITS.get(players, MAX_ARMY)
 
 
 # Where the dice have got to. Setting it makes them carry on from there.
@@ -88,8 +109,7 @@ func add(fighter: Fighter) -> void:
 
 
 func start(first_side := 0) -> Array[Dictionary]:
-	# _new_turn swaps who goes first, so begin with the other side.
-	_first_side = 1 - first_side
+	_first_side = first_side
 	var events: Array[Dictionary] = []
 	_new_turn(events)
 	return events
@@ -97,6 +117,53 @@ func start(first_side := 0) -> Array[Dictionary]:
 
 func living(p_side: int) -> Array[Fighter]:
 	return fighters.filter(func(f: Fighter) -> bool: return f.alive() and f.side == p_side)
+
+
+# Everyone a side is fighting.
+func foes(p_side: int) -> Array[Fighter]:
+	return fighters.filter(func(f: Fighter) -> bool: return f.alive() and f.side != p_side)
+
+
+# Whether a dino can be activated next: its side's go, its player's go, and not acted yet.
+func can_start(f: Fighter) -> bool:
+	return f.alive() and f.ready and f.side == side and f.owner in [player, Fighter.ANYONE]
+
+
+# Who is up and who follows, as [side, player], by when each next gets a go if nobody falls.
+# Found by playing on with stand-ins that do nothing.
+func order() -> Array:
+	var copy := Match.new(terrain, 0, sides)
+	for f in fighters:
+		var stand_in := Fighter.new({"id": "raptor", "hex": f.hex, "gear": {}}, f.side)
+		stand_in.hp = f.hp
+		stand_in.ready = f.ready
+		stand_in.stunned = f.stunned
+		stand_in.owner = f.owner
+		copy.add(stand_in)
+	copy.side = side
+	copy.player = player
+	copy.turn = turn
+	copy.active = active
+	copy.cycles = cycles
+	copy._first_side = _first_side
+	copy._last = _last.duplicate()
+	copy._lapped = _lapped
+	var out := [[side, player]]
+	var events: Array[Dictionary] = []
+	for i in fighters.size() * 3:
+		var next := copy.fighters.filter(copy.can_start)
+		if next.is_empty():
+			break
+		copy._finish(next[0] if copy.active == -1 else copy.fighters[copy.active], events)
+		if copy.winner != PLAYING:
+			break
+		if not [copy.side, copy.player] in out:
+			out.append([copy.side, copy.player])
+	# Those with no go left before the battle ends.
+	for f in fighters:
+		if f.alive() and f.owner != Fighter.ANYONE and not [f.side, f.owner] in out:
+			out.append([f.side, f.owner])
+	return out
 
 
 func fighter_at(hex: Vector2i) -> Fighter:
@@ -121,6 +188,8 @@ func check(command: Dictionary, p_side: int) -> String:
 		return "That isn't your dino."
 	if active != -1 and active != index:
 		return "Finish with %s first." % fighters[active].display_name
+	if not f.owner in [player, Fighter.ANYONE]:
+		return "Team mates take turns, and it isn't that one's."
 	if not f.ready:
 		return "%s has already acted this turn." % f.display_name
 	if not command.get("ranged", false) is bool:
@@ -240,34 +309,73 @@ func forfeit(p_side: int) -> void:
 	active = -1
 
 
-# What happens when the side to act runs out of time.
+# A player is leaving. Their dinos go to a team mate, or if `heir` is -1, off the battlefield.
+func withdraw(leaver: int, heir: int) -> Array[Dictionary]:
+	var events: Array[Dictionary] = []
+	var theirs: Array[Fighter] = fighters.filter(func(f: Fighter) -> bool: return f.owner == leaver)
+	var gone := []
+	for f in theirs:
+		if heir != -1:
+			f.owner = heir
+		elif f.alive():
+			f.hp = 0.0
+			f.shield = 0.0
+			f.armour = 0.0
+			f.eaten = true
+			gone.append(f.index)
+	events.append({"type": "withdrew", "player": leaver, "heir": heir, "units": gone})
+	if winner != PLAYING:
+		return events
+	if heir != -1:
+		for i in sides:
+			if _last[i] == leaver:
+				_last[i] = heir
+		if player == leaver:
+			player = heir
+	elif active != -1 and not fighters[active].alive():
+		_finish(fighters[active], events)
+	else:
+		winner = _result()
+		if winner != PLAYING:
+			active = -1
+			events.append({"type": "over", "winner": winner})
+		elif active == -1 and player == leaver:
+			_go_on(events)
+	return events
+
+
+# What happens when the player to act runs out of time.
 func timeout_command() -> Dictionary:
 	if active != -1:
 		return {"type": "end", "unit": active}
-	return {"type": "end", "unit": living(side).filter(func(f: Fighter) -> bool: return f.ready)[0].index}
+	return {"type": "end", "unit": fighters.filter(can_start)[0].index}
 
 
 # Everything that changes during a battle, except the dice.
 func to_state() -> Dictionary:
-	return {"side": side, "turn": turn, "active": active, "winner": winner, "first_side": _first_side, "lapped": _lapped,
-			"fighters": fighters.map(func(f: Fighter) -> Array:
+	return {"side": side, "player": player, "last": _last.duplicate(), "turn": turn, "active": active, "winner": winner,
+			"first_side": _first_side, "lapped": _lapped, "fighters": fighters.map(func(f: Fighter) -> Array:
 				return [f.hex, f.hp, f.shield, f.armour, f.used, f.ready, f.stunned, f.charging, f.armed, f.shot, f.struck, f.bristling,
-						f.slowed, f.blinded, f.rest, f.eaten])}
+						f.slowed, f.blinded, f.rest, f.eaten, f.owner])}
 
 
 # Returns false, changing nothing, if the state isn't valid. It may come from another computer.
 func load_state(state: Dictionary) -> bool:
-	var limits := {"side": [0, 1], "turn": [1, MAX_TURNS], "active": [-1, fighters.size() - 1], "winner": [PLAYING, DRAW], "first_side": [0, 1], "lapped": [-1, 1]}
+	var limits := {"side": [0, sides - 1], "player": [-1, MAX_PLAYERS - 1], "turn": [1, MAX_TURNS], "active": [-1, fighters.size() - 1],
+			"winner": [DRAW, sides - 1], "first_side": [0, sides - 1], "lapped": [-1, 1]}
 	for key in limits:
 		var value: Variant = state.get(key)
 		if not value is int or value < limits[key][0] or value > limits[key][1]:
 			return false
+	var last: Variant = state.get("last")
+	if not last is Array or last.size() != sides or not last.all(func(n: Variant) -> bool: return n is int and n >= -1 and n < MAX_PLAYERS):
+		return false
 	var rows: Variant = state.get("fighters")
 	if not rows is Array or rows.size() != fighters.size():
 		return false
 	for i in rows.size():
 		var row: Variant = rows[i]
-		if not row is Array or row.size() != 16 or not row[0] is Vector2i or not terrain.cells.has(row[0]):
+		if not row is Array or row.size() != 17 or not row[0] is Vector2i or not terrain.cells.has(row[0]):
 			return false
 		var most := [fighters[i].max_hp, fighters[i].max_shield, fighters[i].max_armour]
 		for k in 3:
@@ -279,12 +387,14 @@ func load_state(state: Dictionary) -> bool:
 		for k in [5, 6, 7, 8, 9, 10, 11, 12, 15]:
 			if not row[k] is bool:
 				return false
-		var most_of := {13: [0, 100], 14: [0, Ability.REST]}
+		var most_of := {13: [0, 100], 14: [0, Ability.REST], 16: [Fighter.ANYONE, MAX_PLAYERS - 1]}
 		for k in most_of:
 			if not row[k] is int or row[k] < most_of[k][0] or row[k] > most_of[k][1]:
 				return false
 
 	side = state["side"]
+	player = state["player"]
+	_last = last.duplicate()
 	turn = state["turn"]
 	active = state["active"]
 	winner = state["winner"]
@@ -308,14 +418,16 @@ func load_state(state: Dictionary) -> bool:
 		f.blinded = rows[i][13]
 		f.rest = rows[i][14]
 		f.eaten = rows[i][15]
+		f.owner = rows[i][16]
 	return true
 
 
-# Why a list of {id, hex, gear} isn't an army this side may field, or "" if it is.
-static func check_army(entries: Variant, p_side: int, p_terrain: Terrain, budget: int) -> String:
-	if not entries is Array or entries.is_empty() or entries.size() > MAX_ARMY:
-		return "An army needs 1 to %d dinos." % MAX_ARMY
-	var cols := Terrain.PLAYER_COLS if p_side == 0 else Terrain.ENEMY_COLS
+# Why a list of {id, hex, gear} isn't an army that may be fielded from one of the map's starting
+# places, or "" if it is.
+static func check_army(entries: Variant, seat: int, p_terrain: Terrain, budget: int) -> String:
+	var most := army_limit(p_terrain.players)
+	if not entries is Array or entries.is_empty() or entries.size() > most:
+		return "An army needs 1 to %d dinos." % most
 	var taken := {}
 	var cost := 0
 	for entry in entries:
@@ -327,7 +439,7 @@ static func check_army(entries: Variant, p_side: int, p_terrain: Terrain, budget
 		var gear: Variant = entry["gear"]
 		if not id is String or not Catalog.TYPES.has(id):
 			return "Unknown dino."
-		if not hex is Vector2i or not p_terrain.cells.has(hex) or hex.x < cols.x or hex.x > cols.y or taken.has(hex) \
+		if not hex is Vector2i or not p_terrain.cells.has(hex) or not p_terrain.in_zone(hex, seat) or taken.has(hex) \
 				or not p_terrain.can_stand(hex, Catalog.tags(id)):
 			return "A dino is somewhere it can't deploy."
 		taken[hex] = true
@@ -369,8 +481,8 @@ func move_points(f: Fighter) -> int:
 # The best hex to move to when nothing can be attacked this activation: as far as it can
 # get along the quickest way to an enemy.
 func approach(f: Fighter) -> Vector2i:
-	var foes := living(1 - f.side)
-	return advance(f, func(hex: Vector2i) -> bool: return foes.any(func(foe: Fighter) -> bool: return can_attack(f, foe, hex)))
+	var enemies := foes(f.side)
+	return advance(f, func(hex: Vector2i) -> bool: return enemies.any(func(foe: Fighter) -> bool: return can_attack(f, foe, hex)))
 
 
 # The hex to move to for getting as far as possible along the quickest way to a hex that
@@ -404,11 +516,12 @@ func in_range(f: Fighter, target: Fighter, from: Vector2i, ranged: bool) -> bool
 	return Hex.distance(from, target.hex) <= _range_to(f, from, target.hex, ranged)
 
 
-# How many hexes away an attack from one hex can hit something on another. Being higher up
-# helps both kinds, but doesn't give a dino an attack it hasn't got.
+# How many hexes away an attack from one hex can hit something on another. Shots carry further
+# from higher up. Teeth and horns don't.
 func _range_to(f: Fighter, from: Vector2i, to: Vector2i, ranged: bool) -> int:
-	var far := f.shot_range if ranged else f.reach
-	return 0 if far == 0 or "unarmed" in f.tags else far + terrain.range_bonus(from, to)
+	if "unarmed" in f.tags or ranged and f.shot_range == 0:
+		return 0
+	return f.shot_range + terrain.range_bonus(from, to) if ranged else f.reach
 
 
 # Every hex a dino could attack from where it is, if an enemy were there.
@@ -528,7 +641,7 @@ func pounce_hex(f: Fighter, target: Fighter, from: Vector2i) -> Vector2i:
 func swept(f: Fighter, target: Fighter, from: Vector2i) -> Array[Fighter]:
 	if f.value("sweep") == 0 or Hex.distance(from, target.hex) != 1:
 		return []
-	return living(1 - f.side).filter(func(o: Fighter) -> bool:
+	return foes(f.side).filter(func(o: Fighter) -> bool:
 		return o != target and Hex.distance(from, o.hex) == 1 and Hex.distance(o.hex, target.hex) == 1)
 
 
@@ -575,11 +688,11 @@ func felt_share(f: Fighter, target: Fighter, ranged: bool) -> float:
 	return edge_share(f, target, ranged) * bristle_share(f, target, ranged)
 
 
-# The most of an ability that any of a side's dinos next to a hex has, other than one.
-func _beside(hex: Vector2i, p_side: int, key: String, except: Fighter) -> int:
+# The most of an ability that anyone in a group next to a hex has, other than one.
+func _beside(hex: Vector2i, group: Array[Fighter], key: String, except: Fighter) -> int:
 	var most := 0
-	for o in fighters:
-		if o.side == p_side and o != except and o.alive() and Hex.distance(o.hex, hex) == 1:
+	for o in group:
+		if o != except and Hex.distance(o.hex, hex) == 1:
 			most = maxi(most, o.value(key))
 	return most
 
@@ -643,8 +756,8 @@ func hit_factors(f: Fighter, target: Fighter, from: Vector2i, ranged := false) -
 	if is_braced(f, target, ranged):
 		factors.append(["Bristling", -BRISTLE_COVER])
 	factors.append(["Blinded", -f.blinded])
-	factors.append(["Underfoot", -_beside(from, 1 - f.side, "distract", null)])
-	factors.append(["Shield wall", -_beside(target.hex, target.side, "guard", target)])
+	factors.append(["Underfoot", -_beside(from, foes(f.side), "distract", null)])
+	factors.append(["Shield wall", -_beside(target.hex, living(target.side), "guard", target)])
 	return factors.filter(func(factor: Array) -> bool: return factor[1] != 0)
 
 
@@ -727,13 +840,12 @@ func _can_act(f: Fighter) -> bool:
 
 # Who has won so far, or PLAYING.
 func _result() -> int:
-	# A bomb can take the last of both sides.
-	if living(0).is_empty() and living(1).is_empty():
-		return DRAW
-	for p_side in 2:
-		if living(p_side).is_empty():
-			return 1 - p_side
-	return PLAYING
+	var left := {}
+	for f in fighters:
+		if f.alive():
+			left[f.side] = true
+	# A bomb can take the last of everybody.
+	return DRAW if left.is_empty() else left.keys()[0] if left.size() == 1 else PLAYING
 
 
 func _finish(f: Fighter, events: Array[Dictionary]) -> void:
@@ -744,23 +856,52 @@ func _finish(f: Fighter, events: Array[Dictionary]) -> void:
 	f.slowed = false
 	f.blinded = 0
 	active = -1
+	_last[side] = player
 	winner = _result()
 	if winner != PLAYING:
 		events.append({"type": "over", "winner": winner})
 		return
+	_go_on(events)
+
+
+# Work out who is next.
+func _go_on(events: Array[Dictionary]) -> void:
+	var next := _next_side(side + 1)
 	# Once a side has been round again, the turn lasts until the other has been round once.
-	if _lapped != -1 and not _has_ready(1 - _lapped):
+	if next == -1 or _lapped != -1 and not _has_ready(1 - _lapped):
 		_new_turn(events)
-	elif _has_ready(1 - side):
-		side = 1 - side
-	elif not _has_ready(side):
-		_new_turn(events)
-	elif cycles[1 - side]:
+		return
+	if next == side and sides == 2 and cycles[1 - side]:
 		_lapped = 1 - side
 		_refresh(_lapped)
 		# They may all be stunned.
 		if _has_ready(_lapped):
-			side = _lapped
+			next = _lapped
+	_hand_to(next)
+
+
+# The first side from one on, going round, with a dino to activate; or -1.
+func _next_side(from: int) -> int:
+	for k in sides:
+		if _has_ready((from + k) % sides):
+			return (from + k) % sides
+	return -1
+
+
+# Give a side its go. Its players take turns, missing out any with nothing left to activate.
+func _hand_to(p_side: int) -> void:
+	side = p_side
+	var waiting := living(side).filter(func(f: Fighter) -> bool: return f.ready)
+	var owners := {}
+	for f in living(side):
+		# Anyone can take a dino that is nobody's.
+		if f.owner != Fighter.ANYONE and waiting.any(func(o: Fighter) -> bool: return o.owner in [f.owner, Fighter.ANYONE]):
+			owners[f.owner] = true
+	player = Fighter.ANYONE
+	for k in range(1, MAX_PLAYERS + 1):
+		if owners.has((_last[side] + k) % MAX_PLAYERS):
+			player = (_last[side] + k) % MAX_PLAYERS
+			return
 
 
 # Get a side's dinos ready to be activated again.
@@ -778,21 +919,26 @@ func _new_turn(events: Array[Dictionary]) -> void:
 		events.append({"type": "over", "winner": winner})
 		return
 	turn += 1
-	_first_side = 1 - _first_side
+	if turn > 1:
+		_first_side = (_first_side + 1) % sides
+		while living(_first_side).is_empty():
+			_first_side = (_first_side + 1) % sides
 	# A side part-way round again carries on from there, and the sides keep taking turns.
 	if _lapped != -1 and _has_ready(_lapped):
 		_first_side = 1 - side
 		_refresh(1 - _lapped)
 	else:
-		_refresh(0)
-		_refresh(1)
+		for i in sides:
+			_refresh(i)
 	_lapped = -1
-	side = _first_side if _has_ready(_first_side) else 1 - _first_side
+	var next := _next_side(_first_side)
+	if next != -1:
+		_hand_to(next)
 	events.append({"type": "turn", "turn": turn})
 	for f in fighters:
 		if f.alive() and f.hp < f.max_hp and f.value("soak") > 0 and terrain.cells[f.hex] == Terrain.WATER:
 			events.append({"type": "healed", "unit": f.index, "healed": [[f.index, _heal(f, f.value("soak"))]]})
-	if not _has_ready(side):
+	if next == -1:
 		_new_turn(events)
 
 

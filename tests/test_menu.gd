@@ -1,6 +1,6 @@
 extends SceneTree
 # The Escape menu, saving in the middle of a battle, turning the camera and having it follow
-# dinos, going through them with Tab, and the gold setting for 1v1 battles. Uses the real save files, and puts them back.
+# dinos, going through them with Tab, and the gold setting for online battles. Uses the real save files, and puts them back.
 # Give a folder to save screenshots (not headless).
 
 var failures := 0
@@ -124,6 +124,11 @@ func _test_saving() -> void:
 
 	# Leave while the enemy is moving.
 	battle.instant = false
+	# One on guard, or holding an uplink, could end its go without moving, which takes no time at all.
+	for f in battle.game.living(1):
+		f.guard = false
+		if f.hex in battle.mission.sites:
+			f.hex = battle.game.reachable(f).keys().filter(func(hex: Vector2i) -> bool: return hex != f.hex)[0]
 	battle._command({"type": "end", "unit": mover.index})
 	await _frames(4)
 	_expect(battle.busy, "the enemy is acting")
@@ -313,11 +318,11 @@ func _test_gold() -> void:
 	_expect(not battle.lobby.visible and battle.screen.at_title, "for the title")
 
 	var sent := []
-	var host := HostGame.new("A", "B", 0, 1200)
+	var host := HostGame.new(["A", "B"], [0, 1], 0, 1200)
 	host.outgoing.connect(func(side: int, message: Dictionary) -> void: sent.append([side, message]))
 	host.begin()
 	_expect(sent.size() == 2 and sent.all(func(s: Array) -> bool: return s[1]["budget"] == 1200), "both players are told")
-	_expect(HostGame.new("A", "B", 0, 99999).budget == HostGame.MAX_GOLD, "there is a most")
+	_expect(HostGame.new(["A", "B"], [0, 1], 0, 99999).budget == HostGame.MAX_GOLD, "there is a most")
 	var land: Terrain = host._terrain
 	var all := {"laser": 3, "shield": 3, "armour": 3, "flesh": 3, "bomb": 3, "implant": 1}
 	for case in [["trex", {"laser": 3, "shield": 3, "armour": 3}, 3, true], ["trex", {"laser": 3, "shield": 3, "armour": 3}, 4, false]]:

@@ -2,17 +2,22 @@ extends SceneTree
 # Checks the battle map and the camera over it: its shape, that the lanes are open and fair on
 # many maps, that cliffs can't be climbed, and that the view moves and zooms.
 #
-#   godot --headless --path . --script tests/test_map.gd -- [maps to try]
+#   godot --headless --path . --script tests/test_map.gd -- [maps to try] [only for this many players]
 
 var failures := 0
 
 
 func _initialize() -> void:
 	var args := OS.get_cmdline_user_args()
-	_test_shape()
-	_test_biomes()
-	for p_seed in (int(args[0]) if not args.is_empty() else 150):
-		_test_map(p_seed)
+	var only := int(args[1]) if args.size() > 1 else 0
+	if only < 3:
+		_test_shape()
+		_test_biomes()
+		for p_seed in (int(args[0]) if not args.is_empty() else 150):
+			_test_map(p_seed)
+	for players in range(3, 7) if only == 0 else range(only, only + 1) if only > 2 else []:
+		for p_seed in (int(args[0]) if not args.is_empty() else 40):
+			_test_ring(p_seed, players)
 	_test_cliffs()
 	_test_shots()
 	_run.call_deferred()
@@ -112,6 +117,40 @@ func _test_map(p_seed: int) -> void:
 		_expect(copy.load_state(game.to_state()) and copy.to_state() == game.to_state(), "%s can be sent%s" % [objective, name])
 		if objective == "uplink":
 			_expect(game.sites.map(func(site: Vector2i) -> int: return land.lanes.get(site, -1)) == [0, 1, 2], "an uplink in each lane" + name)
+
+
+# A map for more than two: the same from every player's place, with room for all of them and ways
+# between them.
+func _test_ring(p_seed: int, players: int) -> void:
+	var land := Terrain.new()
+	land.generate(p_seed, players)
+	var name := " on map %d for %d" % [p_seed, players]
+	var starts := {}
+	for seat in players:
+		starts[land.home(seat)] = true
+		var army := range(Match.army_limit(players))
+		var seats := land.cells.keys().filter(func(hex: Vector2i) -> bool: return land.in_zone(hex, seat) and land.is_open(hex))
+		_expect(seats.size() >= Terrain.MIN_ROOM and seats.size() > army.size() * 2, "room for player %d: %d%s" % [seat, seats.size(), name])
+	_expect(starts.size() == players, "a starting place each" + name)
+	_expect(not land.cells.keys().any(func(hex: Vector2i) -> bool: return range(players).filter(func(seat: int) -> bool: return land.in_zone(hex, seat)).size() > 1), "which don't overlap" + name)
+	if players != 5:
+		var same := land.cells.keys().all(func(hex: Vector2i) -> bool:
+			return land.images(hex).all(func(twin: Vector2i) -> bool: return land.cells.get(twin) == land.cells[hex] and land.heights.get(twin) == land.heights[hex]))
+		_expect(same, "it is the same from everywhere" + name)
+		_expect(land.images(land.home(0)) == range(players).map(land.home), "starting places included" + name)
+	# Turning by a fifth can only be close: most of it matches, and nobody is much nearer anybody.
+	else:
+		var same := land.cells.keys().filter(func(hex: Vector2i) -> bool:
+			return land.images(hex).all(func(twin: Vector2i) -> bool: return ([twin] + Hex.neighbours(twin)).any(func(n: Vector2i) -> bool: return land.cells.get(n) == land.cells[hex]))).size()
+		_expect(same > land.cells.size() * 0.85, "it is much the same from everywhere: %d of %d%s" % [same, land.cells.size(), name])
+	var steps := range(players).map(func(seat: int) -> int: return land.steps_between(land.home(seat), land.home((seat + 1) % players)))
+	_expect(steps.min() > 9, "nobody starts on top of anybody: %s%s" % [steps, name])
+	# With four, those across are as far for everyone as those along are.
+	var fair: bool = steps.max() == steps.min() if players in [3, 6] else steps[0] == steps[2] and steps[1] == steps[3] if players == 4 else steps.max() - steps.min() <= Terrain.MAX_BIAS
+	_expect(fair, "neighbours are as far from each other: %s%s" % [steps, name])
+	var again := Terrain.new()
+	_expect(again.load_bytes(land.to_bytes(), players) and again.cells == land.cells and again.heights == land.heights and again.cut_off == land.cut_off, "it can be sent" + name)
+	_expect(not Terrain.new().load_bytes(land.to_bytes(), 2) and not Terrain.new().load_bytes(land.to_bytes().slice(2), players), "but not for another number of players" + name)
 
 
 # Between the corners where the armies start.

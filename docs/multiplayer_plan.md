@@ -8,6 +8,7 @@ Written 29 December 2026 for Godot 4.7.1, against `scripts/match.gd` as it stood
 > - The join code is 120 random bits. It picks the meeting place and is the secret behind the encryption (AES-256 with HMAC-SHA256, new keys for every connection). See `scripts/net/secure_link.gd`.
 > - The rules, validation, dice, timer, reconnect and army measures follow the plan, in `match.gd`, `wire.gd`, `host_game.gd` and `net_session.gd`. `lobby.gd` is the screen.
 > - Not built: banning a player (host again for a new code instead), kicking after repeated illegal commands (they are ignored and rate limited), preset chat phrases, and logging.
+> - Since 30 December 2026 battles are for 2 to 6 players, in teams or free for all. Each guest has an encrypted link of their own to the host; the relay only knows them by number. The host lets each of them in by name and starts the battle from the lobby. Someone who leaves hands their dinos to a team mate, or if they have none, takes them off the field. Co-op campaigns are still for two.
 > - Still to do before sharing a build widely: an independent security review, and a test between two PCs on different connections.
 
 ## 1. Summary for the owner

@@ -441,7 +441,7 @@ func _around(hex: Vector2i) -> Array:
 
 # Whether a dino should wait where it is.
 func stays_put(f: Fighter) -> bool:
-	return f.guard and carrier == null and not living(1 - f.side).any(func(foe: Fighter) -> bool:
+	return f.guard and carrier == null and not foes(f.side).any(func(foe: Fighter) -> bool:
 		return Hex.distance(f.hex, foe.hex) <= GUARD_RANGE)
 
 

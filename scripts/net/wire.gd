@@ -3,7 +3,7 @@ extends RefCounted
 # The messages players send each other: dictionaries with a "type" and exactly the fields
 # listed here. Everything received is checked before use, as it may come from a modified game.
 
-const VERSION := 15
+const VERSION := 16
 const MAX_FROM_GUEST := 4096
 const MAX_FROM_HOST := 32768
 const MAX_NAME := 16
@@ -11,6 +11,7 @@ const ID_BYTES := 16
 
 const TO_HOST := {
 	"join": {"name": TYPE_STRING, "id": TYPE_PACKED_BYTE_ARRAY},
+	"team": {"team": TYPE_INT},
 	"army": {"entries": TYPE_ARRAY},
 	"command": {"seq": TYPE_INT, "command": TYPE_DICTIONARY},
 	"resign": {},
@@ -24,12 +25,14 @@ const TO_HOST := {
 	"deploy": {"hexes": TYPE_ARRAY},
 }
 const TO_GUEST := {
-	"setup": {"names": TYPE_ARRAY, "terrain": TYPE_PACKED_BYTE_ARRAY, "budget": TYPE_INT, "seconds": TYPE_INT},
+	# Who is in the lobby, what the battle will be like and why they are there, if that is news.
+	"lobby": {"names": TYPE_ARRAY, "teams": TYPE_ARRAY, "ffa": TYPE_BOOL, "you": TYPE_INT, "budget": TYPE_INT, "seconds": TYPE_INT, "note": TYPE_STRING},
+	"setup": {"names": TYPE_ARRAY, "teams": TYPE_ARRAY, "you": TYPE_INT, "terrain": TYPE_PACKED_BYTE_ARRAY, "budget": TYPE_INT, "seconds": TYPE_INT},
 	"start": {"armies": TYPE_ARRAY, "state": TYPE_DICTIONARY, "seq": TYPE_INT, "left": TYPE_FLOAT},
 	"update": {"events": TYPE_ARRAY, "state": TYPE_DICTIONARY, "seq": TYPE_INT, "left": TYPE_FLOAT},
 	"over": {"winner": TYPE_INT, "reason": TYPE_STRING},
-	"notice": {"code": TYPE_STRING},
-	"bye": {},
+	"notice": {"code": TYPE_STRING, "player": TYPE_INT},
+	"bye": {"why": TYPE_STRING},
 	# Co-op only.
 	"run": {"names": TYPE_ARRAY, "stage": TYPE_STRING, "world": TYPE_STRING, "data": TYPE_DICTIONARY, "picks": TYPE_ARRAY,
 			"ready": TYPE_ARRAY, "result": TYPE_DICTIONARY},
@@ -47,6 +50,7 @@ const EVENTS := {
 	"pounced": {"unit": TYPE_INT, "path": TYPE_ARRAY},
 	"spat": {"unit": TYPE_INT, "target": TYPE_INT, "caught": TYPE_ARRAY},
 	"bombed": {"unit": TYPE_INT, "hits": TYPE_ARRAY, "lost": TYPE_BOOL},
+	"withdrew": {"player": TYPE_INT, "heir": TYPE_INT, "units": TYPE_ARRAY},
 	"over": {"winner": TYPE_INT},
 	"arrived": {"unit": TYPE_INT},
 	"news": {"text": TYPE_STRING, "hex": TYPE_VECTOR2I},
@@ -83,7 +87,7 @@ static func valid_events(events: Array, terrain: Terrain, count: int) -> bool:
 			if not hit is Array or hit.size() != 3 or not hit[0] is int or hit[0] < 0 or hit[0] >= count \
 					or not hit[1] is float or not is_finite(hit[1]) or not hit[2] is bool:
 				return false
-		for index in event.get("missed", []) + event.get("caught", []):
+		for index in event.get("missed", []) + event.get("caught", []) + event.get("units", []):
 			if not index is int or index < 0 or index >= count:
 				return false
 		# Who was healed, as [index, amount].
@@ -115,7 +119,7 @@ static func clean_name(player_name: String) -> String:
 static func rules_hash() -> PackedByteArray:
 	var worlds := WorldAtlas.WORLDS.keys().map(func(id: String) -> Array: return WorldAtlas.shapes(id).stops)
 	var rules := [VERSION, Tech.TYPES, Tech.CONDITIONS, Mystery.EVENTS, Objective.TYPES, Campaign.STARTERS, WorldAtlas.WORLDS, worlds, Catalog.TYPES, Gear.ITEMS, Ability.TYPES, Ability.REST, Ability.SLOW, Gear.KAMIKAZE, Gear.GUN_SHARE, Gear.OWN_SHOT_SHARE, Match.BLAST_RADIUS, Match.MAX_TURNS, Match.MAX_ARMY, Match.CHARGE_MOVE, Match.MIN_CHANCE,
-			Match.MAX_CHANCE, Match.DISTANCE_PENALTY, Match.HEIGHT_BONUS, Match.TREE_COVER, Match.CROWDED, Match.BRISTLE_COVER, Match.BRISTLE_REFLECT, Match.SWARM, Match.CRUSH, Match.SPIKED_HIDE, Match.BRISTLE_DAMAGE, Terrain.HEIGHT_PER_RANGE, Terrain.COLS, Terrain.ROWS, Terrain.MAX_CLIMB]
+			Match.MAX_CHANCE, Match.DISTANCE_PENALTY, Match.HEIGHT_BONUS, Match.TREE_COVER, Match.CROWDED, Match.BRISTLE_COVER, Match.BRISTLE_REFLECT, Match.SWARM, Match.CRUSH, Match.SPIKED_HIDE, Match.BRISTLE_DAMAGE, Terrain.HEIGHT_PER_RANGE, Terrain.COLS, Terrain.ROWS, Terrain.MAX_CLIMB, Terrain.RINGS, Terrain.ZONE, Match.ARMY_LIMITS]
 	return var_to_str(rules).sha256_buffer()
 
 

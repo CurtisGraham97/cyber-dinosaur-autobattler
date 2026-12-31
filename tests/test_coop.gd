@@ -17,11 +17,7 @@ var folder := ""
 var old_save := PackedByteArray()
 var games: Array[Battle] = []
 var views: Array[SubViewport] = []
-var relay := TCPServer.new()
-# Role -> WebSocketPeer.
-var sockets := {}
-var paired := false
-var biggest := 0
+var relay := preload("res://tests/fake_relay.gd").new()
 
 
 func _initialize() -> void:
@@ -33,48 +29,9 @@ func _initialize() -> void:
 	if FileAccess.file_exists(Campaign.COOP_SAVE):
 		old_save = FileAccess.get_file_as_bytes(Campaign.COOP_SAVE)
 	Campaign.erase_save(Campaign.COOP_SAVE)
-	relay.listen(PORT, "127.0.0.1")
-	process_frame.connect(_relay)
+	relay.listen(PORT)
+	process_frame.connect(relay.poll)
 	_run.call_deferred()
-
-
-# What relay/worker.js does, for one room.
-func _relay() -> void:
-	if relay.is_connection_available():
-		var socket := WebSocketPeer.new()
-		socket.inbound_buffer_size = 1 << 18
-		socket.accept_stream(relay.take_connection())
-		sockets["new"] = socket
-	for role in sockets.keys():
-		var socket: WebSocketPeer = sockets[role]
-		socket.poll()
-		if socket.get_ready_state() == WebSocketPeer.STATE_OPEN and role is String:
-			sockets.erase(role)
-			sockets[HOST if "/host" in socket.get_requested_url() else GUEST] = socket
-			continue
-		# Even from a socket that has just closed: its last words count.
-		while role is int and socket.get_available_packet_count() > 0:
-			var packet := socket.get_packet()
-			if socket.was_string_packet():
-				if sockets.has(GUEST):
-					sockets[GUEST].close()
-			elif _is_open(1 - role):
-				biggest = maxi(biggest, packet.size())
-				sockets[1 - role].send(packet)
-		if socket.get_ready_state() == WebSocketPeer.STATE_CLOSED:
-			sockets.erase(role)
-			if paired and role is int:
-				paired = false
-				if _is_open(1 - role):
-					sockets[1 - role].send_text("left")
-	if not paired and _is_open(HOST) and _is_open(GUEST):
-		paired = true
-		sockets[HOST].send_text("peer")
-		sockets[GUEST].send_text("peer")
-
-
-func _is_open(role: int) -> bool:
-	return sockets.has(role) and sockets[role].get_ready_state() == WebSocketPeer.STATE_OPEN
 
 
 func _run() -> void:
@@ -132,8 +89,8 @@ func _run() -> void:
 	await _until(func() -> bool: return _all(func(b: Battle) -> bool: return b.online == null), "the host can end it")
 
 	await _skirmish()
-	print("biggest message: %d bytes" % biggest)
-	_expect(biggest < Wire.MAX_FROM_HOST * 0.7, "messages stay well inside the limit")
+	print("biggest message: %d bytes" % relay.biggest)
+	_expect(relay.biggest < Wire.MAX_FROM_HOST * 0.7, "messages stay well inside the limit")
 	_finish()
 
 
@@ -150,13 +107,16 @@ func _connect_players(start_hosting: Callable) -> void:
 	for i in 2:
 		games[i].lobby.open()
 		games[i].lobby._name.text = ["Ann", "Ben"][i]
-	await _until(func() -> bool: return sockets.is_empty(), "earlier connections close")
+	await _until(func() -> bool: return relay.sockets.is_empty(), "earlier connections close")
 	start_hosting.call()
-	await _until(func() -> bool: return sockets.has(HOST), "the host reaches the relay")
+	await _until(func() -> bool: return relay.is_open(HOST), "the host reaches the relay")
 	games[GUEST].lobby._code_entry.text = games[HOST].lobby.session.code
 	games[GUEST].lobby._join()
 	await _until(func() -> bool: return games[HOST].lobby._answer_row.visible, "the guest asks to join")
 	games[HOST].lobby._answer(true)
+	if not games[HOST].lobby.session._coop:
+		await _until(func() -> bool: return _all(func(b: Battle) -> bool: return b.lobby._people.get_child_count() == 2), "both are in the lobby")
+		games[HOST].lobby._start_button.pressed.emit()
 	await _until(func() -> bool: return _all(func(b: Battle) -> bool: return b.online != null and not b.lobby.visible), "the game opens")
 
 
@@ -168,7 +128,7 @@ func _leave(player: int) -> void:
 
 
 func _say_goodbye(player: int) -> void:
-	games[player].lobby.session._send_sealed({"type": "bye"})
+	games[player].lobby.session._say_goodbye()
 	await _wait(0.5)
 
 
@@ -279,6 +239,7 @@ func _fight(number: int) -> void:
 	await _until(func() -> bool: return _all(func(b: Battle) -> bool: return b.phase == Battle.Phase.BATTLE), "the battle starts for both")
 
 	var commands := 0
+	var last_up := -1
 	while game.stage == "battle" and commands < 400:
 		await _until(func() -> bool: return game.stage != "battle" or (game.game.side == 0 and _all(_caught_up)), "the computer takes its turn")
 		if game.stage != "battle":
@@ -294,10 +255,17 @@ func _fight(number: int) -> void:
 					f.armour = 0.0
 		var command := _bot_command(game.game)
 		var owner := game.game.fighters[command["unit"]].owner
+		if game.game.active == -1:
+			# Whoever acted last only goes again if the other has nobody left.
+			var up := game.game.player
+			var other_ready := game.game.living(0).any(func(f: Fighter) -> bool: return f.ready and f.owner == 1 - up)
+			_expect(up != last_up or not other_ready, "partners take turns")
+			_expect(not games[up].busy and games[1 - up].busy, "only one of them can act")
+			last_up = up
 		if commands == 2:
 			# The guest tries to use the host's dinos.
 			for f in game.game.fighters:
-				if f.owner == HOST or f.side == 1:
+				if f.owner == HOST or f.side == 1 or f == game.game.fighters[game.run.army(GUEST)[0]] and game.game.player == HOST:
 					_guest_sends({"type": "command", "seq": game._seq, "command": {"type": "end", "unit": f.index}})
 			await _wait(0.5)
 			_expect(game.game.to_state() == truth, "players only command their own dinos")
@@ -306,10 +274,10 @@ func _fight(number: int) -> void:
 			await _drop_guest()
 			await _until(func() -> bool: return _caught_up(games[GUEST]), "the guest catches up")
 			_expect(games[GUEST].mission.to_state() == game.game.to_state(), "the battle is as it was")
-		var player: Battle = games[owner if owner >= 0 else commands % 2]
+		var player: Battle = games[owner if owner >= 0 else game.game.player]
 		player.chosen = command["unit"]
-		player._command(command)
 		var seq := game._seq
+		player._command(command)
 		await _until(func() -> bool: return game._seq != seq or game.stage != "battle" or not player.busy, "commands are carried out")
 		commands += 1
 	_expect(commands < 400, "battles end")
@@ -329,7 +297,7 @@ func _bot_command(game: Mission) -> Dictionary:
 			return {"type": "interact", "unit": f.index}
 		return Ai.choose_next(game)
 	for f in game.living(0):
-		if f.ready:
+		if game.can_start(f):
 			for hex in game.reachable(f):
 				if game.interaction(f, hex) != "":
 					return {"type": "move", "unit": f.index, "hex": hex}
@@ -340,7 +308,7 @@ func _bot_command(game: Mission) -> Dictionary:
 
 # Cut the guest's connection, and wait for them to come back by themselves.
 func _drop_guest() -> void:
-	sockets[GUEST].close()
+	relay.cut(GUEST)
 	await _until(func() -> bool: return _host_game().paused, "a lost connection is noticed")
 	await _until(func() -> bool: return not _host_game().paused, "the guest comes back")
 	await _wait(0.5)
