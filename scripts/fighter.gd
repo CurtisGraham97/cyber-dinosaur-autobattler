@@ -3,6 +3,8 @@ extends RefCounted
 # One dino's stats and state, with no graphics. Match changes it; Unit draws it.
 
 const LAYERS := ["shield", "armour", "flesh"]
+# The longest name a player can give a dino.
+const MAX_NAME := 14
 
 var index := 0
 var type_id := ""
@@ -93,7 +95,7 @@ var owner := 0
 var guard := false
 
 
-# `entry` is a roster or wave entry: {id, hex, gear}. Solo fights can add a power multiplier,
+# `entry` is a roster or wave entry: {id, hex, gear}, and "name" if its player gave it one. Solo fights can add a power multiplier,
 # "wounded" (starts with half its flesh), and for bosses a name, "health" and "might".
 func _init(entry: Dictionary, p_side: int) -> void:
 	var d := Catalog.get_type(entry["id"])
@@ -102,8 +104,8 @@ func _init(entry: Dictionary, p_side: int) -> void:
 	type_id = entry["id"]
 	hex = entry["hex"]
 	side = p_side
-	display_name = entry.get("name", d["name"])
 	boss = entry.get("boss", false)
+	display_name = entry["name"] if boss and entry.has("name") else name_of(entry)
 	guard = entry.get("guard", false)
 	owner = entry.get("owner", 0)
 	tags = d["tags"]
@@ -137,6 +139,28 @@ func _init(entry: Dictionary, p_side: int) -> void:
 		splash = w.get("splash", 0.0)
 		for layer in LAYERS:
 			shot_vs[layer] *= w["vs"][layer]
+
+
+# --- Names that players give their dinos. An entry holds one as "name", or has no such key.
+
+# What someone typed, or another computer sent, made short and plain. It can come out empty.
+static func clean_name(text: String) -> String:
+	return Wire.plain(text, MAX_NAME)
+
+
+# Name the dino of a roster entry, or with nothing left of the name, let it go by its kind again.
+static func rename(entry: Dictionary, text: String) -> void:
+	var clean := clean_name(text)
+	if clean == "":
+		entry.erase("name")
+	else:
+		entry["name"] = clean
+
+
+# What to call the dino of a roster entry: its name, or else its kind.
+static func name_of(entry: Dictionary) -> String:
+	var given := clean_name(entry.get("name", ""))
+	return given if given != "" else Catalog.get_type(entry["id"])["name"]
 
 
 # The damage of one of its attacks before anything adds to it.

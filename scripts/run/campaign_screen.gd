@@ -49,6 +49,11 @@ var _result := {}
 # Something has been sent to the host and not answered yet.
 var _asked := false
 var _notice := Label.new()
+# A dino of this player's being named, as {index, text}, or empty. The page can be rebuilt meanwhile,
+# when a co-op partner does something.
+var _naming := {}
+# Shows the page's dinos again, for a new name.
+var _redraw := Callable()
 
 
 func _ready() -> void:
@@ -70,7 +75,10 @@ func _ready() -> void:
 	_map_page.add_child(_map_army)
 	_hint.position = Vector2(EDGE, 90)
 	_hint.add_theme_stylebox_override("normal", Rig.plate_style(Vector2(16, 10)))
+	_hint.add_theme_constant_override("line_spacing", -4)
 	_hint.mouse_filter = MOUSE_FILTER_IGNORE
+	# Its height is only known once it has wrapped.
+	_hint.minimum_size_changed.connect(_hint.reset_size)
 	_map_page.add_child(_hint)
 	_view_button = Rig.button(_map_page, "", func() -> void:
 		_map.look_at_continent(-1 if _map.focus != -1 else run.continent))
@@ -93,6 +101,7 @@ func _process(_delta: float) -> void:
 
 func _open(page: Control) -> void:
 	show()
+	_redraw = Callable()
 	at_title = false
 	_place_notice(Vector2(EDGE, 686), HORIZONTAL_ALIGNMENT_LEFT)
 	_map_page.visible = page == _map_page
@@ -307,7 +316,8 @@ func show_map() -> void:
 	_fill_top(_map_top, run.land()["name"], "Continent %d of %d" % [run.continent + 1, run.world.size()])
 	Rig.button(_map_top, "Leave" if _coop else "Main menu", _leave_run).custom_minimum_size.x = 130
 	_centre_row(_map_top)
-	_fill_army(_map_army, run.army() + (run.army(1 - _me) if _coop else []))
+	_redraw = _fill_map_army
+	_fill_map_army()
 	_map.votes.clear()
 	if _coop:
 		for player in 2:
@@ -316,6 +326,10 @@ func show_map() -> void:
 						"color": Color.WHITE if player == _me else Unit.PARTNER_COLOR})
 	_map.open(run)
 	_set_hint("")
+
+
+func _fill_map_army() -> void:
+	_fill_army(_map_army, run.army() + (run.army(1 - _me) if _coop else []))
 
 
 func _set_hint(text: String) -> void:
@@ -329,7 +343,14 @@ func _set_hint(text: String) -> void:
 		_hint.text = "Waiting for %s to choose a dino from the eggs." % _names[1 - _me]
 	else:
 		_hint.text = "%s: agree on your next stop with %s. You go when you both choose the same one." % [run.land()["name"], _names[1 - _me]]
-	# Shrink to fit the text.
+	# Shrink to fit the text, wrapping what would run under the button beside it.
+	_hint.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_hint.custom_minimum_size.x = 0.0
+	var room := _view_button.position.x - 12.0 - EDGE
+	if _hint.get_minimum_size().x > room:
+		_hint.custom_minimum_size.x = room
+		_hint.size.x = room
+		_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_hint.reset_size()
 
 
@@ -342,6 +363,7 @@ func _on_chosen(lane: int) -> void:
 
 func _visit() -> void:
 	_picked = 0
+	_naming = {}
 	if run.stop()["kind"] in Campaign.VISITS:
 		_show_shop()
 	else:
@@ -361,6 +383,7 @@ func _show_shop() -> void:
 
 func _show_ranch() -> void:
 	_shop_page("Ranch", "A dino that falls in battle comes back wounded, with half its flesh, and is lost if it falls again.")
+	_redraw = _show_ranch
 	var x := EDGE
 	for slot in run.shop()["stock"].size():
 		var id: String = run.shop()["stock"][slot]
@@ -406,6 +429,7 @@ func _show_ranch() -> void:
 
 func _show_tech() -> void:
 	_shop_page("Tech shop", "A dino carries one weapon and any defences. A new weapon trades in the old one.")
+	_redraw = _show_tech
 	var army := run.army()
 	_picked = clampi(_picked, 0, maxi(army.size() - 1, 0))
 	var left := Rig.plate(_page, Rect2(EDGE, 110, 340, 480))
@@ -414,7 +438,7 @@ func _show_tech() -> void:
 	if army.is_empty():
 		Rig.wrapped(left, "You have no dinos to fit out.", 17)
 	else:
-		_show_picked(left, run.roster[army[_picked]])
+		_show_picked(left, run.roster[army[_picked]], _picked)
 		_list_items(middle, army[_picked])
 
 	var right := Rig.plate(_page, Rect2(926, 110, 334, 480))
@@ -446,6 +470,7 @@ func _show_tech() -> void:
 	_page.add_child(strip)
 	_fill_army(strip, army, 98.0, Callable(), func(k: int) -> void:
 		_picked = k
+		_naming = {}
 		_show_tech())
 
 
@@ -506,8 +531,16 @@ func _add_option(column: Container, i: int, option: Dictionary) -> void:
 
 
 # The dino being fitted out: its picture and its stats with everything on, army upgrades included.
-func _show_picked(card: Container, dino: Dictionary) -> void:
-	Rig.heading(card, Catalog.get_type(dino["id"])["name"], 38)
+func _show_picked(card: Container, dino: Dictionary, k: int) -> void:
+	if _naming.get("index", -1) == k:
+		_add_name_box(card)
+	else:
+		var top := HBoxContainer.new()
+		card.add_child(top)
+		_cut_short(Rig.heading(top, Fighter.name_of(dino), 38)).size_flags_horizontal = SIZE_EXPAND_FILL
+		NameEdit.pencil(top, _start_naming.bind(k))
+	if dino.has("name"):
+		Rig.label(card, Catalog.get_type(dino["id"])["name"], 15, Rig.SOFT)
 	var gear := ", ".join(dino["gear"].keys().map(func(item: String) -> String: return Gear.title(item, dino["gear"][item], dino["id"])))
 	Rig.wrapped(card, gear if gear != "" else "Nothing fitted", 14, Rig.CYAN)
 	Rig.screen(card, portraits.dino_texture(dino, Vector2i(640, 340)), 150).size_flags_vertical = SIZE_EXPAND_FILL
@@ -573,7 +606,7 @@ func _fit_button(row: Container, text: String, action: Dictionary, can: bool) ->
 # The attachments on sale, priced for the dino at place `i` in the roster.
 func _list_items(card: Container, i: int) -> void:
 	var dino := run.roster[i]
-	Rig.heading(card, "Attachments for %s" % Catalog.get_type(dino["id"])["name"], 27)
+	_cut_short(Rig.heading(card, "Attachments for %s" % Fighter.name_of(dino), 27))
 	if run.shop()["special"] != "":
 		_list_special(card, i)
 	# The black market's row can leave too little room for the rest.
@@ -876,17 +909,67 @@ func _fill_army(row: HBoxContainer, army: Array, tall := 98.0, add_actions := Ca
 		cell.custom_minimum_size = Vector2(width, tall)
 		cell.tooltip_text = _gear_text(dino)
 		var hurt: bool = dino["wounded"]
-		Rig.picture(box, portraits.dino_texture(dino), Vector2(0, 40)).size_flags_vertical = SIZE_EXPAND_FILL
-		var lines := [Rig.heading(box, Catalog.get_type(dino["id"])["name"], 18, Rig.RED if hurt else Rig.TEXT),
-				Rig.label(box, "Wounded" if hurt else _short_gear(dino), 12, Rig.RED if hurt else Rig.CYAN)]
+		var picture := Rig.picture(box, portraits.dino_texture(dino), Vector2(0, 40))
+		picture.size_flags_vertical = SIZE_EXPAND_FILL
+		var lines: Array[Label] = []
+		# The army comes before a partner's, so `k` is this player's own count. The tech shop has its
+		# pencil by the dino that is picked.
+		var own: bool = not on_pick.is_valid() and (not _coop or dino["owner"] == _me)
+		if own and _naming.get("index", -1) == k:
+			_add_name_box(box)
+		else:
+			lines.append(Rig.heading(box, Fighter.name_of(dino), 18, Rig.RED if hurt else Rig.TEXT))
+			if own:
+				var pencil := NameEdit.pencil(picture, _start_naming.bind(k))
+				pencil.set_anchors_and_offsets_preset(PRESET_TOP_RIGHT, PRESET_MODE_KEEP_SIZE)
+		var about := "Wounded" if hurt else _short_gear(dino)
+		if dino.has("name"):
+			about = (Catalog.get_type(dino["id"])["name"] + "  " + about).strip_edges()
+		lines.append(Rig.label(box, about, 12, Rig.RED if hurt else Rig.CYAN))
 		if _coop and dino["owner"] != _me:
 			lines.append(Rig.label(box, _names[1 - _me], 12, Unit.PARTNER_COLOR))
 		for line: Label in lines:
 			line.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-			line.clip_text = true
-			line.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+			_cut_short(line)
 		if add_actions.is_valid():
 			add_actions.call(box, k, i)
+
+
+func _cut_short(line: Label) -> Label:
+	line.clip_text = true
+	line.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	return line
+
+
+# Type a name for one of this player's dinos, counted among their own.
+func _start_naming(k: int) -> void:
+	_naming = {"index": k, "text": Fighter.name_of(run.roster[run.army()[k]])}
+	_redraw.call()
+
+
+# The box for the name being typed.
+func _add_name_box(parent: Container) -> void:
+	var box := NameEdit.make(parent, _naming["text"])
+	box.text_changed.connect(func(text: String) -> void: _naming["text"] = text)
+	box.closed.connect(func(kept: bool) -> void:
+		var index: int = _naming["index"]
+		_naming = {}
+		if kept:
+			_give_name(index, box.text)
+		_redraw.call())
+
+
+# Its own kind's name is the same as none.
+func _give_name(k: int, text: String) -> void:
+	var dino := run.roster[run.army()[k]]
+	if text.strip_edges() == Catalog.get_type(dino["id"])["name"]:
+		text = ""
+	if Fighter.clean_name(text) == dino.get("name", ""):
+		return
+	if _coop:
+		told.emit({"type": "act", "action": {"type": "rename", "index": k, "name": text}})
+	else:
+		run.rename(k, text)
 
 
 # Attachments by their first letters: "La2 Sh1".

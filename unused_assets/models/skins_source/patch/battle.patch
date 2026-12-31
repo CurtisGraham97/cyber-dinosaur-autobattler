@@ -1,0 +1,11 @@
+--- a/scripts/battle.gd
++++ b/scripts/battle.gd
+@@ -663,6 +663,8 @@
+ func _show_fighter(fighter: Fighter) -> void:
+ 	var u := Unit.new()
+ 	u.setup(fighter)
++	if online != null:
++		TeamPaint.apply(u.figure, fighter.type_id, Unit.side_color(fighter.side))
+ 	_name_owner(u)
+ 	var hex := fighter.hex
+ 	if terrain.players > 2:

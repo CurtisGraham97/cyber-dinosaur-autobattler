@@ -14,6 +14,8 @@ func _init() -> void:
 	_test_hatching()
 	_test_save()
 	_test_bad_data()
+	_test_names()
+	_test_army_names()
 	_test_two_players()
 	_test_objectives()
 	_test_siege()
@@ -39,6 +41,7 @@ func _test_world() -> void:
 		var shapes := WorldAtlas.shapes(id)
 		_expect(shapes.land.size() == 7 and WorldAtlas.size(id) == 7, "%s has seven continents" % id)
 		for i in shapes.stops.size():
+			_test_paths_on_land(id, i, shapes)
 			_expect(Catalog.TYPES.has(WorldAtlas.continent(id, i)["boss"][0]), "bosses are real dinos")
 			for places in shapes.stops[i]:
 				for at in places:
@@ -171,6 +174,22 @@ func _at_scene(id: String, p_seed: int) -> Campaign:
 					return run
 	_expect(false, "%s turns up" % id)
 	return null
+
+
+# Any stop of a row can lead to any of the next.
+func _test_paths_on_land(id: String, i: int, shapes: WorldShapes) -> void:
+	var inside := func(at: Vector2) -> Callable: return func(shape: PackedVector2Array) -> bool: return Geometry2D.is_point_in_polygon(at, shape)
+	var dry := true
+	for r in shapes.stops[i].size() - 1:
+		for from in shapes.stops[i][r]:
+			for to in shapes.stops[i][r + 1]:
+				for t in 9:
+					var at: Vector2 = from.lerp(to, t / 8.0)
+					dry = dry and shapes.land[i].any(inside.call(at)) and not shapes.lakes[i].any(inside.call(at))
+	_expect(dry, "%s has a path through water" % WorldAtlas.continent(id, i)["name"])
+	var bounds := WorldAtlas.BOUNDS
+	_expect(shapes.land[i].all(func(shape: PackedVector2Array) -> bool: return Array(shape).all(func(at: Vector2) -> bool: return bounds.has_point(at))),
+			"%s is on the map" % WorldAtlas.continent(id, i)["name"])
 
 
 func _test_shops() -> void:
@@ -366,6 +385,111 @@ func _test_bad_data() -> void:
 	for action in [{}, {"type": 4}, {"type": "fit"}, {"type": "fit", "index": -1, "item": "laser"}, {"type": "fit", "index": 0, "item": 7},
 			{"type": "tech", "id": 0}, {"type": "sell", "index": 0}, {"type": "buy", "index": "x"}]:
 		_expect(not run.act(0, action), "%s is refused" % action)
+
+
+func _test_names() -> void:
+	for case in [["  Sir Bites-a-lot  ", "Sir Bites-a-lo"], ["Rex_2", "Rex_2"], ["[b]Al[/b]\n\t", "bAlb"], ["   ", ""], ["\u202e\u00e9!", ""], ["12345678901234 6", "12345678901234"], ["1234567890123 45", "1234567890123"]]:
+		var clean := Fighter.clean_name(case[0])
+		_expect(clean == case[1] and Fighter.clean_name(clean) == clean and clean.length() <= Fighter.MAX_NAME, "%s becomes '%s'" % [case, clean])
+	for id in Catalog.TYPES:
+		_expect(Campaign._is_name(Catalog.get_type(id)["name"]), "%s can be sent as a name" % id)
+	# Keep a real save safe.
+	var before := FileAccess.get_file_as_bytes(Campaign.SAVE) if FileAccess.file_exists(Campaign.SAVE) else PackedByteArray()
+	var run := Campaign.begin(["herd"], 11)
+	_expect(not run.roster[0].has("name") and Fighter.name_of(run.roster[0]) == "Ankylo", "it goes by its kind")
+	_expect(run.rename(0, " Tank! ") and run.rename(1, "Spike") and run.roster[0]["name"] == "Tank" and Fighter.new(run.roster[0], 0).display_name == "Tank", "a dino can be named")
+	for wrong in [[3, "Bob"], [-1, "Bob"], ["0", "Bob"], [null, "Bob"], [0, null], [0, 7], [0, ["Bob"]]]:
+		_expect(not run.rename(wrong[0], wrong[1]) and run.roster[0]["name"] == "Tank", "%s is refused" % [wrong])
+	var again := Campaign.load_save()
+	_expect(again != null and again.roster == run.roster, "names are saved at once")
+	run.travel(run.choices()[0])
+	var game := _stage("defend", [], [Vector2i(20, 13)])
+	for dino in run.roster:
+		game.add(Fighter.new(dino, 0))
+	_expect(run.save_fight(game.to_state(), 3) and not run.saved_fight().is_empty() and Campaign.load_save().roster == run.roster, "a named army's fight can be saved")
+	var result := run.finish_fight(true, [0, 2])
+	_expect(result["wounded"] == [["Tank", 0], ["Trike", 0]] and run.roster[0]["name"] == "Tank" and Campaign.is_result(result), "it keeps its name when wounded")
+	run.lives = 9
+	_go_to(run, "tech")
+	run.roster = again.roster
+	run.gold = 900
+	_expect(run.act(0, {"type": "fit", "index": 0, "item": "implant"}) and run.roster[0]["name"] == "Tank", "and with new gear")
+	_expect(run.act(0, {"type": "rename", "index": 0, "name": "Tonk"}) and run.roster[0]["name"] == "Tonk", "it can be renamed in a shop")
+	run.leave()
+	_expect(run.act(0, {"type": "rename", "index": 0, "name": "Tank"}) and run.roster[0]["name"] == "Tank", "and at the map")
+	_expect(not run.act(0, {"type": "rename"}) and not run.act(0, {"type": "rename", "index": 0}), "but not without a name")
+	_go_to(run, "ranch")
+	run.roster = again.roster
+	run.gold = 900
+	run.roster[0]["wounded"] = true
+	_expect(run.act(0, {"type": "heal", "index": 0}) and run.roster[0]["name"] == "Tank", "healing leaves it")
+	run.roster[0]["wounded"] = true
+	_expect(run.finish_fight(false, [0])["dead"] == [["Tank", 0]], "the dead are named")
+	_expect(run.rename(0, "") and not run.roster[0].has("name") and Fighter.name_of(run.roster[0]) == "Trike", "clearing a name brings back the kind")
+
+	# Scenes speak of it by name.
+	var scene := _at_scene("wreck", 5)
+	for dino in scene.roster:
+		Fighter.rename(dino, "Bob")
+	var lines := scene._take_effects({"wound": 1, "gear": 1, "lose": 1}, scene._shop_rng(0, 1))
+	_expect(lines.size() == 3 and lines.all(func(line: String) -> bool: return line.begins_with("Bob ")), "scenes use names: %s" % [lines])
+
+	for bad in ["", "  Bob", "Far too long a name", "<b>", 7, null]:
+		var data := _begin(6).to_data().duplicate(true)
+		data["roster"][0]["name"] = bad
+		_expect(Campaign.from_data(data) == null, "the name %s is refused in a save" % [bad])
+		var told := result.duplicate(true)
+		told["wounded"] = [[bad, 0]]
+		_expect(not Campaign.is_result(told), "and in a result")
+	var extra := _begin(6).to_data().duplicate(true)
+	extra["roster"][0]["power"] = 9.0
+	_expect(Campaign.from_data(extra) == null, "nothing else can be added")
+	_expect(Fighter.new({"id": "ankylo", "hex": Vector2i.ZERO, "gear": {}, "boss": true, "name": "The Colossus of X"}, 1).display_name == "The Colossus of X", "a boss keeps its own")
+
+	# In co-op, only your own.
+	var both := Campaign.begin(["strike", "herd"], 6)
+	both.saves = false
+	_expect(both.act(1, {"type": "rename", "index": 0, "name": "Mine"}) and both.roster[5]["name"] == "Mine" and not both.roster[0].has("name"), "places count a player's own dinos")
+	_expect(not both.act(1, {"type": "rename", "index": 3, "name": "Yours"}) and both.roster.filter(func(d: Dictionary) -> bool: return d.has("name")).size() == 1, "a partner's can't be named")
+	Campaign.erase_save(Campaign.FIGHT_SAVE)
+	Campaign.erase_save()
+	if not before.is_empty():
+		FileAccess.open(Campaign.SAVE, FileAccess.WRITE).store_buffer(before)
+
+
+# Names in armies for online battles.
+func _test_army_names() -> void:
+	var sent := []
+	var host := HostGame.new(["A", "B"], [0, 1], 0)
+	host.outgoing.connect(func(side: int, message: Dictionary) -> void: sent.append([side, message]))
+	host.begin()
+	var land: Terrain = host._terrain
+	var army := func(seat: int, given: Array) -> Array:
+		var spots := land.cells.keys().filter(func(hex: Vector2i) -> bool: return land.in_zone(hex, seat) and land.can_stand(hex, Catalog.tags("raptor")))
+		return range(given.size()).map(func(i: int) -> Dictionary:
+			var entry := {"id": "raptor", "hex": spots[i], "gear": {}}
+			if given[i] != null:
+				entry["name"] = given[i]
+			return entry)
+	for bad in [7, null, ["Bob"]]:
+		var entries: Array = army.call(0, [null])
+		entries[0]["name"] = bad
+		_expect(Match.check_army(entries, 0, land, 900) != "", "%s isn't a name" % [bad])
+	var padded: Array = army.call(0, ["Bob"])
+	padded[0]["power"] = 9.0
+	_expect(Match.check_army(padded, 0, land, 900) != "", "a name doesn't let anything else in")
+	padded[0].erase("name")
+	_expect(Match.check_army(padded, 0, land, 900) != "", "nor in place of one")
+	var mine: Array = army.call(0, ["Bob", null, "[url]Very long and rude", "!!!"])
+	var typed := mine.duplicate(true)
+	host.receive(0, {"type": "army", "entries": mine})
+	host.receive(1, {"type": "army", "entries": army.call(1, [null])})
+	_expect(mine == typed, "the player's own list is left alone")
+	var starts := sent.filter(func(s: Array) -> bool: return s[1]["type"] == "start")
+	_expect(starts.size() == 2 and starts.all(func(s: Array) -> bool:
+		return s[1]["armies"][0].map(func(entry: Dictionary) -> Variant: return entry.get("name")) == ["Bob", null, "urlVery long a", null]), "everyone gets clean names")
+	_expect(host.game.fighters.map(func(f: Fighter) -> String: return f.display_name) == ["Bob", "Raptor", "urlVery long a", "Raptor", "Raptor"], "and the host plays with them")
+	_expect(Fighter.new(typed[2], 0).display_name == "urlVery long a", "a guest cleans them too")
 
 
 func _test_two_players() -> void:

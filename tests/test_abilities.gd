@@ -200,7 +200,7 @@ func _test_matchups() -> void:
 		_expect((Catalog.matchup(id) == "") == (Catalog.group(id) == "") and not "%d" in Catalog.matchup_how(id), "it is explained: " + Catalog.matchup_how(id))
 
 
-# A stego's tail sweeps as an ankylo's does, without slowing.
+# A stego's and a brachio's tails sweep as an ankylo's does, without slowing.
 func _test_stego_tail() -> void:
 	var ring := Hex.neighbours(MIDDLE).map(func(hex: Vector2i) -> Array: return ["trex", hex])
 	var stage := _stage([["stego", MIDDLE]], ring)
@@ -209,6 +209,11 @@ func _test_stego_tail() -> void:
 	stage = _stage([["stego", MIDDLE, {"laser": 1}]], ring)
 	stage.apply({"type": "attack", "unit": 0, "target": 1, "ranged": true}, 0)
 	_expect(stage.living(1).filter(func(o: Fighter) -> bool: return _lost(o) > 0.0).size() == 1, "but not with a shot")
+	stage = _stage([["brachio", MIDDLE]], ring)
+	stage.apply({"type": "attack", "unit": 0, "target": 1}, 0)
+	_expect(stage.living(1).filter(func(o: Fighter) -> bool: return is_equal_approx(_lost(o), 14.5) and not o.slowed).size() == 3, "a brachio sweeps 3")
+	stage = _stage([["brachio", MIDDLE]], [["trex", Vector2i(15, 13)]])
+	_expect(stage.check({"type": "attack", "unit": 0, "target": 1}, 0) != "", "and only reaches the next hex")
 
 
 func _test_pounce() -> void:

@@ -14,12 +14,12 @@ const REST := 2
 const SLOW := 2
 
 const TYPES := {
-	"compy": {"name": "Underfoot", "distract": [10, 20],
+	"compy": {"name": "Underfoot", "distract": [10, 20], "pack": [5, 5],
 		"info": "Enemies next to it are {distract}% less likely to hit anything.",
 		"upgrade": "Frenzy Chip", "gain": "Enemies next to it are {distract}% less likely to hit."},
 	"raptor": {"name": "Pounce", "action": "pounce", "aimed": true, "leap": [3, 3], "pack": [10, 15],
 		"info": "Leaps up to {leap} hexes over anything, lands next to an enemy and attacks it. Every other turn.",
-		"upgrade": "Pack Link", "gain": "Pack tactics give +{pack}% to hit for each raptor."},
+		"upgrade": "Pack Link", "gain": "Pack tactics give +{pack}% to hit for each pack dino."},
 	"ankylo": {"name": "Tail Sweep", "sweep": [1, 1], "slow": [0, 1],
 		"info": "Attacks on a neighbour also hit enemies in the hexes either side of it.",
 		"upgrade": "Seismic Club", "gain": "Everything the tail hits is slowed by 2 on its next go."},
@@ -41,7 +41,7 @@ const TYPES := {
 	"spino": {"name": "Ambush", "ambush": [30, 30], "soak": [0, 12],
 		"info": "+{ambush}% damage when attacking from water.",
 		"upgrade": "Gill Graft", "gain": "Heals {soak} flesh at the start of each turn in water."},
-	"brachio": {"name": "Herdsong", "action": "song", "reach": [3, 3], "heal": [20, 35], "calm": [0, 1],
+	"brachio": {"name": "Herdsong", "action": "song", "reach": [3, 3], "heal": [20, 35], "calm": [0, 1], "sweep": [1, 1],
 		"info": "Heals friends within {reach} hexes for {heal} flesh. Every other turn.",
 		"upgrade": "Resonance Chamber", "gain": "Heals {heal}, and clears stuns, slowing and blindness."},
 	"trex": {"name": "Devour", "action": "devour", "devour": [40, 60],
@@ -69,7 +69,7 @@ static func extras(id: String) -> Array:
 	if value(id, "sweep", false) > 0 and id != "ankylo":
 		out.append([TYPES["ankylo"]["name"], info("ankylo")])
 	if "pack" in type["tags"]:
-		out.append(["Pack tactics", "+%d%% to hit for each other raptor next to its target." % value(id, "pack", false)])
+		out.append(["Pack tactics", "+%d%% to hit for each other pack dino next to its target." % value(id, "pack", false)])
 	if type.has("shot"):
 		var harm: float = type["shot"]["vs"]["armour"]
 		out.append(["Acid Spit", "A ranged attack of its own, reaching %d hexes. Does %s damage to armour." % [type["shot"]["range"], "double" if harm == 2.0 else "%.1f times the" % harm]])

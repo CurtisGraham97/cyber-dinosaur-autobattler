@@ -13,6 +13,7 @@ func _initialize() -> void:
 	_test_stages()
 	for id in Catalog.TYPES:
 		_test_dino(id)
+	_test_plating()
 	_test_missing()
 	_test_portraits()
 	print("ALL PASSED" if _failures == 0 else "%d FAILED" % _failures)
@@ -79,8 +80,8 @@ func _test_dino(id: String) -> void:
 			var top := GearRig.attach(model, id, gear)
 			_expect(top > 0.0, what + " has its weapon above the ground")
 			var followers := model.find_children("*", "BoneAttachment3D", true, false)
-			_expect(followers.size() == 1, what + " has one mount")
-			if followers.size() == 1:
+			_expect(followers.size() == (2 if GearRig.PLATED.has(id) else 1), what + " has one mount, and one for any plating")
+			if not followers.is_empty():
 				_check_worn(model, followers[0], gear, what)
 			model.free()
 	# The same through the game's own path.
@@ -122,6 +123,27 @@ func _check_worn(model: Node3D, follower: BoneAttachment3D, gear: Dictionary, wh
 		total = node.transform * total
 		node = node.get_parent()
 	_expect(total.basis.is_equal_approx(Basis.IDENTITY), what + " faces forward")
+
+
+# The trike's implant plates its frill at every stage, following its head, and nothing else does.
+func _test_plating() -> void:
+	for id in GearRig.BODIES:
+		for stage in Figure.STAGES.size():
+			for fitted in [false, true]:
+				var what := "%s, stage %d, %s implant" % [id, stage, "with" if fitted else "without"]
+				var model: Node3D = load(Figure.MODEL % [id, Figure.STAGES[stage][1] % id]).instantiate()
+				GearRig.attach(model, id, {"implant": 1} if fitted else {"laser": 1})
+				var plating: BoneAttachment3D = model.find_child("Plating", true, false)
+				_expect((plating != null) == (fitted and GearRig.PLATED.has(id)), what + " is plated only if it should be")
+				if plating != null:
+					_expect(plating.bone_name == GearRig.PLATED[id], what + " has plates that follow the right bone")
+					var place := Transform3D.IDENTITY
+					var node: Node3D = plating.get_child(0)
+					while node != model:
+						place = node.transform * place
+						node = node.get_parent()
+					_expect(place.is_equal_approx(Transform3D.IDENTITY), what + " has plates where they were made to go")
+				model.free()
 
 
 # Things without a mount or a model are left alone.

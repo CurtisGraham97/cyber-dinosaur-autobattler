@@ -1,6 +1,6 @@
 class_name MapIcons
 extends RefCounted
-# The symbols for stops on the world map, drawn from simple shapes. `r` is the radius of
+# The symbols for stops on the world map and for icon buttons, drawn from simple shapes. `r` is the radius of
 # the space they fill.
 
 
@@ -57,7 +57,24 @@ static func draw(on: CanvasItem, kind: String, at: Vector2, r: float, color: Col
 				on.draw_line(at + Vector2(k, -0.85) * r, at + Vector2(k, 0.85) * r, color, w * 0.8)
 				on.draw_line(at + Vector2(-0.85, k) * r, at + Vector2(0.85, k) * r, color, w * 0.8)
 
-		"mystery", "event":
+		"gear":
+			for k in 8:
+				var way := Vector2.from_angle(TAU / 8.0 * k)
+				on.draw_line(at + way * r * 0.5, at + way * r * 0.95, color, r * 0.32)
+			# A ring, so that whatever is behind shows through the hole.
+			on.draw_arc(at, r * 0.49, 0.0, TAU, 32, color, r * 0.42, true)
+		"sound", "muted":
+			on.draw_colored_polygon(_points(at, r, [[-0.9, -0.3], [-0.5, -0.3], [-0.05, -0.75], [-0.05, 0.75], [-0.5, 0.3], [-0.9, 0.3]]), color)
+			if kind == "sound":
+				for size in [0.4, 0.75]:
+					on.draw_arc(at + Vector2(0.05, 0) * r, r * size, -0.8, 0.8, 12, color, w)
+			else:
+				on.draw_line(at + Vector2(0.25, -0.3) * r, at + Vector2(0.85, 0.3) * r, color, w)
+				on.draw_line(at + Vector2(0.25, 0.3) * r, at + Vector2(0.85, -0.3) * r, color, w)
+		"pencil":
+			on.draw_colored_polygon(_points(at, r, [[-0.6, 0.25], [0.35, -0.7], [0.7, -0.35], [-0.25, 0.6]]), color)
+			on.draw_colored_polygon(_points(at, r, [[-0.7, 0.4], [-0.4, 0.7], [-0.9, 0.9]]), color)
+		"mystery", "event", "help":
 			on.draw_arc(at + Vector2(0, -0.35) * r, r * 0.42, -PI, PI * 0.5, 16, color, r * 0.26)
 			on.draw_line(at + Vector2(0, 0.05) * r, at + Vector2(0, 0.36) * r, color, r * 0.26)
 			on.draw_circle(at + Vector2(0, 0.76) * r, r * 0.17, color)

@@ -1,5 +1,5 @@
 # Makes every sound and music track in the game. Only the roars use recordings.
-#   python make_audio.py OUT_FOLDER [sfx|roars|title|map|trek|shop|battle|chase|siege|boss ...]
+#   python make_audio.py OUT_FOLDER [sfx|roars|title|map|trek|shop|battle|chase|siege|boss|hunt|swarm|steel|stampede|apex ...]
 # Needs numpy (Blender's own Python has it) and ffmpeg on the PATH. Music is built in a
 # buffer that wraps round, echoes included, so it loops without a seam.
 import os, subprocess, sys, wave
@@ -638,8 +638,257 @@ def song_siege():
                  {"brass": 0.45, "toms": 0.35, "pad": 0.5, "hats": 0.1, "drums": 0.08}, 2.4, -3)
 
 
+def clang(notes, sec, decay):
+    """Struck metal, for the factory drums."""
+    t = t_of(sec)
+    return fade(norm(sum(np.sin(2 * np.pi * f * t + i) * np.exp(-t * decay * (1 + 0.3 * i)) for i, f in enumerate(notes))), 0.001)
+
+
+def song_hunt():
+    """A fight: stalking prey in the dark, then the pounce."""
+    s = Song(92, 24)
+    a = [(28, 1), (28, 1), (36, 0), (35, 0)]
+    b = [(33, 1), (28, 1), (36, 0), (35, 0)]
+    prog = a * 4 + b + a
+    creep = [(0, 71, 3), (3, 72, 1), (4, 71, 2), (6, 67, 2), (8, 67, 2), (10, 72, 2), (12, 71, 3), (15, 75, 1)]
+    pounce = [(0, 76, 2), (2, 72, 2), (4, 71, 3), (7, 67, 1), (8, 72, 1), (9, 74, 1), (10, 76, 2), (12, 78, 2), (14, 75, 2)]
+    for bar, (root, minor) in enumerate(prog):
+        at = bar * 4
+        loud = bar >= 8
+        chord = triad(root + (24 if root < 36 else 12), minor)
+        # A heartbeat under everything.
+        s.kick(at)
+        s.kick(at + 0.5, 0.6)
+        if loud:
+            s.kick(at + 2.75, 0.8)
+            s.put("drums", SNARE, at + 2, 0.85)
+            s.put("drums", SNARE, at + 3.75, 0.25)
+        for i in range(16):
+            if loud or i % 4 != 0:
+                s.put("hats", OPEN if loud and i == 14 else HAT, at + i / 4, [0.25, 0.3, 0.6, 0.3][i % 4], 0.4 * (-1) ** i)
+        for i, step in enumerate([0, None, 0, 12, None, 0, None, 7, 0, None, 0, 12, None, 10 if minor else 12, 7, None]):
+            if step is not None:
+                s.put("bass", np.tanh(2.0 * s.synth(root + (12 if root < 33 else 0) + step, 0.23, 420 + 25 * min(bar, 16), 2.4, 0.003, 0.06, 6)), at + i / 4, 0.7)
+        s.put("sub", s.synth(root + (12 if root < 31 else 0), 3.7, 150, 0, 0.02, 0.2), at)
+        for i, n in enumerate(chord):
+            s.put("pad", s.synth(n, 4, 650 if not loud else 1000, 0, 0.6, 0.8, 14), at, 0.5, (i - 1) * 0.8)
+        for beat, d in ((1.25, 1), (1.5, 0), (3.25, 2), (3.5, 1)) if bar % 2 else ((1.5, 0), (3.5, 0)):
+            s.put("toms", TOMS[d], at + beat, 0.65, (d - 1) * 0.6)
+        if bar % 8 == 0:
+            s.put("hats", CRASH, at, 1.1)
+        if bar % 8 == 7:
+            for i in range(8):
+                s.put("toms", TOMS[i // 2], at + 2 + i / 4, 0.5 + i * 0.05, i * 0.15 - 0.5)
+    for start, notes in ((4, creep), (8, creep), (12, creep), (16, pounce), (20, creep)):
+        for beat, n, length in notes:
+            if start < 12:
+                s.put("bell", bell(s, n + 12, length), start * 4 + beat, 0.8, 0.3)
+            else:
+                for up, g in ((0, 0.8), (-12, 0.5)):
+                    s.put("lead", s.synth(n + up, length * 0.93, 2300, 0.7, 0.03, 0.25, 10), start * 4 + beat, g, 0.2 if up else -0.1)
+    return s.mix({"bass": -7, "sub": -7, "drums": -2, "toms": -6, "hats": -12, "pad": -11, "bell": -9, "lead": -9},
+                 {"bell": 0.8, "lead": 0.5, "toms": 0.4, "pad": 0.5, "hats": 0.15, "drums": 0.1}, 2.6, -3)
+
+
+def song_swarm():
+    """A fight: very fast broken drums, with a wide tune over them."""
+    s = Song(172, 48)
+    prog = [(30, 1), (38, 0), (33, 0), (28, 0)] * 6
+    tune = [(0, 78, 3), (3, 81, 1), (4, 80, 2), (6, 78, 2), (8, 81, 3), (11, 78, 1), (12, 74, 4),
+            (16, 76, 3), (19, 81, 1), (20, 83, 2), (22, 81, 2), (24, 80, 4), (28, 83, 2), (30, 76, 2)]
+    for bar in range(48):
+        root, minor = prog[bar // 2]
+        at = bar * 4
+        # Bars 24 to 31 drop the drums back for a breath.
+        calm = bar < 4 or 24 <= bar < 30
+        chord = triad(root + (24 if root < 36 else 12), minor)
+        s.kick(at)
+        if not calm:
+            s.kick(at + 2.5, 0.95)
+            if bar % 4 == 3:
+                s.kick(at + 1.5, 0.7)
+            for beat, g in ((1, 0.8), (3, 0.8), (1.75, 0.2), (2.25, 0.25), (3.75, 0.2)):
+                s.put("drums", SNARE, at + beat, g)
+        for i in range(8):
+            s.put("hats", OPEN if i == 5 and not calm else HAT, at + i / 2, 0.55 if i % 2 else 0.35, 0.3)
+        if bar % 8 == 7:
+            for i in range(8):
+                s.put("drums", SNARE, at + 2 + i / 4, 0.25 + i * 0.06)
+        if bar % 8 == 0:
+            s.put("hats", CRASH, at, 1.0)
+        low = root + (12 if root < 30 else 0)
+        for beat, step, length in ((0, 0, 1.4), (1.5, 0, 0.9), (2.5, 12, 0.45), (3, 7, 0.45), (3.5, 0, 0.45)):
+            s.put("bass", np.tanh(2.0 * s.synth(low + step, length, 420 if bar % 2 else 600, 1.2, 0.005, 0.06, 18)), at + beat, 0.75)
+        s.put("sub", s.synth(low, 3.7, 140, 0, 0.02, 0.2), at)
+        for i in range(8):
+            n = (chord + [chord[0] + 12])[[0, 2, 3, 1, 2, 3, 1, 2][i]]
+            s.put("arp", s.synth(n + 12, 0.35, 1500 + 60 * (bar % 24), 1.2, 0.003, 0.12, 0, True), at + i / 2, 0.6, 0.6 * (-1) ** i)
+        if bar % 2 == 0 and bar >= 8:
+            for i, n in enumerate(chord):
+                s.put("pad", s.synth(n, 8, 1100, 0, 0.3, 0.8, 12), at, 0.5, (i - 1) * 0.8)
+    for start in (8, 16, 32, 40):
+        for beat, n, length in tune:
+            for up, g in ((0, 0.8), (-12, 0.4)) if start != 40 else ((0, 0.8), (-12, 0.4), (12, 0.25)):
+                s.put("lead", s.synth(n + up, length * 0.92, 3000, 0.6, 0.015, 0.2, 9), start * 4 + beat, g, 0.25 if up else -0.1)
+    for beat, n, length in tune:
+        s.put("bell", bell(s, n, length), 24 * 4 + beat, 0.8, 0.2)
+    return s.mix({"bass": -8, "sub": -6, "drums": -2, "hats": -12, "arp": -15, "pad": -12, "lead": -9, "bell": -8},
+                 {"arp": 0.4, "lead": 0.45, "bell": 0.7, "pad": 0.5, "hats": 0.1, "drums": 0.05}, 1.8, -3)
+
+
+def song_steel():
+    """A fight: a war factory, all hammers and grinding bass."""
+    s = Song(112, 28)
+    a = [(33, 1), (33, 1), (33, 1), (34, 0)]
+    b = [(29, 0), (31, 0), (33, 1), (34, 0)]
+    prog = a * 4 + b * 2 + a
+    grind = [0, None, 0, 0, None, 0, 3, None, 0, None, 0, 0, 5, None, 3, None]
+    call = [(0, 76, 1.5), (1.5, 77, 0.5), (2, 76, 2), (4, 72, 1.5), (5.5, 74, 0.5), (6, 72, 2),
+            (8, 69, 1.5), (9.5, 72, 0.5), (10, 76, 2), (12, 77, 2), (14, 74, 2)]
+    climb = [(0, 77, 2), (2, 81, 2), (4, 79, 2), (6, 83, 2), (8, 84, 3), (11, 83, 1), (12, 82, 2), (14, 77, 2)]
+    hammer = clang([523, 811, 1297, 2089, 3203], 0.5, 11)
+    anvil = clang([1180, 1893, 2741, 4127], 0.35, 16)
+    for bar, (root, minor) in enumerate(prog):
+        at = bar * 4
+        for beat in range(4):
+            s.kick(at + beat)
+        if bar >= 4:
+            for beat in (1, 3):
+                s.put("drums", SNARE, at + beat, 0.75)
+                s.put("metal", hammer, at + beat, 0.8, -0.2)
+            for i in range(8):
+                s.put("hats", OPEN if i % 2 else HAT, at + i / 2, 0.55, 0.3)
+        for beat, g in ((0.75, 0.5), (1.75, 0.35), (2.5, 0.5), (3.5, 0.4)):
+            s.put("metal", anvil, at + beat, g, 0.6 if beat < 2 else -0.6)
+        for i, step in enumerate(grind):
+            if step is not None:
+                # Thirds and fourths only over the home chord; octaves elsewhere.
+                n = root + (step if root == 33 else (12 if step else 0))
+                s.put("bass", np.tanh(4.0 * s.synth(n, 0.22, 600 + 150 * (bar % 4), 2.0, 0.003, 0.04, 8)), at + i / 4, 0.6)
+        s.put("sub", s.synth(root, 3.7, 150, 0, 0.02, 0.2), at)
+        if bar >= 8:
+            for beat in (0, 0.75, 1.5):
+                for i, up in enumerate((12, 19, 24)):
+                    s.put("chug", np.tanh(3.0 * s.synth(root + up, 0.4 if beat < 1.5 else 1.8, 1500, 0.8, 0.004, 0.1, 10)), at + beat, 0.5, (i - 1) * 0.8)
+        if bar % 4 == 3:
+            for i in range(6):
+                s.put("toms", TOMS[3 - i // 2], at + 2.5 + i / 4, 0.8, 0.5 - i * 0.2)
+        if bar % 8 == 0:
+            s.put("hats", CRASH, at, 1.1)
+    for start, notes in ((8, call), (12, call), (16, climb), (20, climb), (24, call)):
+        for beat, n, length in notes:
+            s.put("lead", s.synth(n, length * 0.9, 2800, 1.0, 0.01, 0.15, 12, True), start * 4 + beat, 0.8, -0.1)
+            if start >= 16:
+                s.put("lead", s.synth(n - 12, length * 0.9, 2200, 0.8, 0.01, 0.15, 12), start * 4 + beat, 0.5, 0.3)
+    return s.mix({"bass": -8, "sub": -7, "drums": -2, "metal": -13, "toms": -6, "hats": -13, "chug": -13, "lead": -9},
+                 {"metal": 0.35, "lead": 0.45, "chug": 0.15, "toms": 0.3, "hats": 0.1, "drums": 0.06}, 1.8, -3)
+
+
+def song_stampede():
+    """A herd at full run: rolling triplets and a horn call."""
+    s = Song(126, 32)
+    a = [(40, 1), (40, 1), (36, 0), (38, 0)]
+    b = [(33, 1), (36, 0), (31, 0), (35, 0)]
+    prog = a * 4 + b * 2 + a * 2
+    third = 1 / 3
+    call = [(0, 76, 1), (1, 79, 2 * third), (5 * third, 78, third), (2, 76, 1), (3, 71, 1),
+            (4, 76, 1), (5, 79, 2 * third), (17 * third, 81, third), (6, 83, 2),
+            (8, 84, 1), (9, 83, 2 * third), (29 * third, 79, third), (10, 76, 2),
+            (12, 78, 1), (13, 81, 1), (14, 78, 1), (15, 74, 1)]
+    wide = [(0, 81, 2), (2, 84, 2), (4, 79, 3), (7, 76, 1), (8, 83, 2), (10, 79, 1), (11, 81, 1), (12, 78, 2), (14, 75, 2)]
+    hooves = [(0, 1.0), (2, 0.5), (0, 0.7), (1, 0.8), (0, 0.5), (2, 0.6), (0, 1.0), (3, 0.5), (1, 0.7), (1, 0.8), (2, 0.6), (3, 0.7)]
+    for bar, (root, minor) in enumerate(prog):
+        at = bar * 4
+        chord = triad(root + (24 if root < 36 else 12), minor)
+        for i, (d, g) in enumerate(hooves):
+            s.put("toms", TOMS[d], at + i * third, g * 0.8, (d - 1.5) * 0.5)
+            if bar >= 4:
+                s.put("hats", HAT, at + i * third, 0.6 if i % 3 == 0 else 0.3, 0.3)
+        for beat in range(4):
+            if beat % 2 == 0 or bar >= 4:
+                s.kick(at + beat, 0.95)
+            for off, step in ((0, 0), (2 * third, 12 if beat == 3 else 0)):
+                s.put("bass", s.synth(root + step, 0.28, 620, 2.0, 0.003, 0.06, 5), at + beat + off, 1.0 if off == 0 else 0.8)
+        if bar >= 4:
+            s.put("drums", SNARE, at + 1, 0.65)
+            s.put("drums", SNARE, at + 3, 0.65)
+        if bar % 2 and bar >= 4:
+            # The shout that answers each call.
+            for i, n in enumerate(chord):
+                for beat in (3, 3 + 2 * third):
+                    s.put("shout", s.synth(n, 0.28, 1500, 1.0, 0.02, 0.12, 16), at + beat, 0.7, (i - 1) * 0.8)
+        if bar >= 8:
+            for i, n in enumerate(chord):
+                s.put("pad", s.synth(n, 4, 1000, 0, 0.2, 0.5, 12), at, 0.5, (i - 1) * 0.8)
+        if bar % 8 == 7:
+            for i in range(6):
+                s.put("drums", SNARE, at + 2 + i * third, 0.3 + i * 0.08)
+        if bar % 8 == 0:
+            s.put("hats", CRASH, at, 1.0)
+    for start, notes in ((4, call), (8, call), (12, call), (16, wide), (20, wide), (24, call), (28, call)):
+        for beat, n, length in notes:
+            layers = ((-12, 0.8),) if start == 4 else ((0, 0.8), (-12, 0.6))
+            for up, g in layers:
+                s.put("brass", s.synth(n + up, length * 0.9, 2100, 0.8, 0.03, 0.15, 9), start * 4 + beat, g, 0.2 if up else -0.1)
+    return s.mix({"bass": -5, "drums": -3, "toms": -5, "hats": -13, "shout": -10, "pad": -13, "brass": -9},
+                 {"brass": 0.45, "shout": 0.6, "toms": 0.3, "pad": 0.5, "hats": 0.1, "drums": 0.06}, 2.0, -3)
+
+
+def song_apex():
+    """The other boss tune: a huge organ over racing drums."""
+    s = Song(152, 40)
+    a = [(26, 1), (26, 1), (34, 0), (33, 0)]
+    b = [(31, 1), (26, 1), (34, 0), (33, 0)]
+    prog = a * 4 + b + a + b + a * 3
+    theme = [(0, 74, 2), (2, 77, 1), (3, 76, 1), (4, 74, 2), (6, 69, 2), (8, 70, 2), (10, 74, 2), (12, 73, 2), (14, 76, 2)]
+    answer = [(0, 79, 3), (3, 82, 1), (4, 81, 2), (6, 77, 2), (8, 77, 2), (10, 74, 2), (12, 76, 2), (14, 73, 2)]
+    for bar, (root, minor) in enumerate(prog):
+        at = bar * 4
+        # Bars 16 to 19 fall to half speed before it all comes back.
+        slow = 16 <= bar < 20
+        low = root + (12 if root < 31 else 0)
+        chord = triad(root + (36 if root < 31 else 24), minor)
+        if slow:
+            s.kick(at)
+            s.put("drums", SNARE, at + 2, 0.9)
+            for beat, d in ((0, 0), (0.75, 0), (1.5, 1), (2.5, 0), (3, 1), (3.5, 2)):
+                s.put("toms", TOMS[d], at + beat, 0.9, (d - 1) * 0.5)
+        else:
+            for beat in (0, 0.75, 1.5, 2, 2.25, 2.5, 3.5) if bar >= 4 else (0, 1.5, 3):
+                s.kick(at + beat, 0.9)
+            if bar >= 4:
+                s.put("drums", SNARE, at + 1, 0.75)
+                s.put("drums", SNARE, at + 3, 0.75)
+                for i in range(8):
+                    s.put("hats", OPEN if i % 2 else HAT, at + i / 2, 0.55, -0.3)
+        for i in range(8):
+            # Accents in threes: 3 + 3 + 2.
+            hard = i in (0, 3, 6)
+            s.put("bass", np.tanh(3.5 * s.synth(low + (12 if i == 6 else 0), 0.42, 900 if hard else 500, 2.0, 0.003, 0.06, 8)), at + i / 2, 0.75 if hard else 0.5)
+        s.put("sub", s.synth(low, 3.7, 150, 0, 0.02, 0.2), at)
+        for i, n in enumerate(chord):
+            for up, g in ((0, 0.5), (12, 0.25)):
+                s.put("organ", s.synth(n + up, 3.9, 1700, 0, 0.03, 0.2, 5, True), at, g, (i - 1) * 0.7)
+        if bar >= 8 and not slow:
+            run = [chord[0], chord[1], chord[2], chord[0] + 12, chord[1] + 12, chord[0] + 12, chord[2], chord[1]]
+            for i in range(16):
+                s.put("run", s.synth(run[i % 8] + 12, 0.2, 2400, 1.0, 0.003, 0.08, 0, True), at + i / 4, 0.6, 0.5 * (-1) ** i)
+        if bar % 4 == 0:
+            s.put("hats", CRASH, at, 1.1)
+        if bar % 8 == 7 or bar == 19:
+            for i in range(16):
+                s.put("drums", SNARE, at + i / 4, 0.2 + i * 0.035)
+    for start in range(4, 40, 4):
+        for beat, n, length in answer if start in (16, 24) else theme:
+            for i, up in enumerate((-12, 0) if start < 12 else (-12, 0, 12)):
+                s.put("choir", s.synth(n + up, length * 0.95, 1700, 0.3, 0.07, 0.35, 14), start * 4 + beat, [0.6, 0.7, 0.35][i], (i - 1) * 0.6)
+    return s.mix({"bass": -8, "sub": -7, "drums": -2, "toms": -4, "hats": -12, "organ": -12, "run": -17, "choir": -8},
+                 {"organ": 0.5, "choir": 0.6, "run": 0.4, "toms": 0.35, "hats": 0.1, "drums": 0.06}, 2.4, -3)
+
+
 SONGS = {"title": song_title, "map": song_map, "trek": song_trek, "shop": song_shop,
-         "battle": song_battle, "chase": song_chase, "siege": song_siege, "boss": song_boss}
+         "battle": song_battle, "chase": song_chase, "siege": song_siege, "boss": song_boss,
+         "hunt": song_hunt, "swarm": song_swarm, "steel": song_steel, "stampede": song_stampede, "apex": song_apex}
 
 out = sys.argv[1]
 wanted = sys.argv[2:] or ["sfx", "roars"] + list(SONGS)

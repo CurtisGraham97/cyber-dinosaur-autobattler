@@ -2,7 +2,7 @@ extends SceneTree
 # Plays a co-op campaign with two copies of the game on this PC, joined through a stand-in
 # for the relay, so everything but the internet is real. Also checks dropped connections,
 # bad requests from a guest, continuing a saved run, and that 1v1 battles still work.
-# Give a folder to save screenshots of both players' screens (not headless):
+# Give a folder to save screenshots of both players' screens (not headless, but with --audio-driver Dummy to keep it quiet):
 #
 #   godot --headless --path . --script tests/test_coop.gd -- --relay=ws://127.0.0.1:9471 [folder]
 
@@ -65,6 +65,7 @@ func _run() -> void:
 	_host_game().run.tech.assign(Tech.TYPES.keys().filter(func(id: String) -> bool: return id != "blood_money"))
 	_move_to_scene(_host_game())
 	await _eggs()
+	await _names()
 	for stop in stops:
 		if _host_game().run.lost:
 			break
@@ -175,6 +176,8 @@ func _travel(number: int) -> void:
 func _shop() -> void:
 	var game := _host_game()
 	await _until(func() -> bool: return _all(func(b: Battle) -> bool: return b.run.state == Campaign.AT), "both see the shop")
+	_guest_sends({"type": "act", "action": {"type": "rename", "index": 1, "name": "Shopper"}})
+	await _until(func() -> bool: return _all(func(b: Battle) -> bool: return b.run.roster[b.run.army(GUEST)[1]].get("name") == "Shopper"), "dinos can be named in a shop")
 	var purses := game.run.purses.duplicate()
 	if game.run.stop()["kind"] == "ranch":
 		_guest_sends({"type": "act", "action": {"type": "buy", "index": 0, "player": HOST}})
@@ -189,6 +192,21 @@ func _shop() -> void:
 	_expect(game.stage == "shop", "both have to be done")
 	games[GUEST].screen.told.emit({"type": "done"})
 	await _until(func() -> bool: return game.stage == "map", "then they leave")
+
+
+# Each names their own dinos at the map, and both see it.
+func _names() -> void:
+	var game := _host_game()
+	games[HOST].screen.told.emit({"type": "act", "action": {"type": "rename", "index": 0, "name": "Host's own"}})
+	_guest_sends({"type": "act", "action": {"type": "rename", "index": 0, "name": "<Biter>"}})
+	await _until(func() -> bool: return _all(func(b: Battle) -> bool: return b.run.roster[b.run.army(HOST)[0]].get("name") == "Hosts own" and b.run.roster[b.run.army(GUEST)[0]].get("name") == "Biter"), "both see the names")
+	var roster := game.run.roster.duplicate(true)
+	# The guest has fewer dinos, so this could only be one of the host's.
+	_expect(game.run.army(GUEST).size() < game.run.army(HOST).size(), "the host has more dinos")
+	for wrong in [{"index": game.run.army(GUEST).size(), "name": "Stolen"}, {"index": -1, "name": "Stolen"}, {"index": 0}, {"index": 0, "name": 4}, {"index": 0, "name": "Stolen", "type": 3}]:
+		_guest_sends({"type": "act", "action": {"type": "rename"}.merged(wrong, true)})
+	await _wait(0.5)
+	_expect(game.run.roster == roster and games[GUEST].run.roster == roster, "a partner's dino can't be named")
 
 
 # Both choose a dino that hatched before the run goes on.

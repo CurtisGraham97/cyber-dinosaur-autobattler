@@ -12,6 +12,8 @@ const PRIMARY := &"RigPrimary"
 const SMALL := &"RigSmall"
 const SEGMENT := &"RigSegment"
 const CELL := &"RigCell"
+# A SMALL one that is switched on.
+const SLOT_LIT := &"RigSlotLit"
 
 const INK := Color("0d101c")
 const DARK := Color("1b2036")
@@ -54,6 +56,8 @@ static func theme() -> Theme:
 		_theme.set_type_variation(type, "Button")
 	_add_button(PRIMARY, orange, DARK_TEXT)
 	_add_button(SMALL, steel, Color.WHITE, Vector2(6, 2), 7, 15)
+	_theme.set_type_variation(SLOT_LIT, "Button")
+	_add_button(SLOT_LIT, orange, DARK_TEXT, Vector2(6, 2), 7, 15)
 	_add_button(SEGMENT, steel, Color.WHITE)
 	_theme.set_stylebox("pressed", SEGMENT, RigPlate.make(orange[0], orange[1], INK, 10, Vector2(14, 6), true))
 	_theme.set_stylebox("hover_pressed", SEGMENT, _theme.get_stylebox("pressed", SEGMENT))
@@ -180,6 +184,18 @@ static func small_button(parent: Node, text: String, action: Callable, disabled 
 	return out
 
 
+# A button with a symbol from MapIcons in place of words. `text` is its tooltip.
+static func icon_button(parent: Node, icon: String, text: String, action: Callable) -> Button:
+	var out := button(parent, "", action)
+	out.tooltip_text = text
+	# Even no text is as tall as its font.
+	out.add_theme_font_size_override("font_size", 8)
+	out.draw.connect(func() -> void:
+		var on := out.toggle_mode and out.button_pressed
+		MapIcons.draw(out, icon, out.size / 2.0, minf(out.size.x, out.size.y) * 0.32, DARK_TEXT if on else Color.WHITE))
+	return out
+
+
 static func plate_style(padding: Vector2, picked := false) -> RigPlate:
 	return RigPlate.make(PLATE_LIGHT, PLATE, ORANGE if picked else INK, 16, padding)
 
@@ -298,9 +314,9 @@ static func chip(parent: Node, text: String, value: String, wide := 58.0) -> voi
 
 
 # A bar that is `part` full, from 0 to 1.
-static func gauge(parent: Node, part: float, color: Color) -> void:
+static func gauge(parent: Node, part: float, color: Color, wide := 90.0) -> void:
 	var out := Control.new()
-	out.custom_minimum_size = Vector2(90, 14)
+	out.custom_minimum_size = Vector2(wide, 14)
 	out.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	out.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	out.mouse_filter = Control.MOUSE_FILTER_IGNORE

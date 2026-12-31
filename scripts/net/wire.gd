@@ -3,7 +3,7 @@ extends RefCounted
 # The messages players send each other: dictionaries with a "type" and exactly the fields
 # listed here. Everything received is checked before use, as it may come from a modified game.
 
-const VERSION := 18
+const VERSION := 19
 const MAX_FROM_GUEST := 4096
 const MAX_FROM_HOST := 32768
 const MAX_NAME := 16
@@ -114,19 +114,25 @@ static func valid_events(events: Array, terrain: Terrain, count: int) -> bool:
 
 # Names come from strangers, so keep them short and plain.
 static func clean_name(player_name: String) -> String:
+	var clean := plain(player_name, MAX_NAME)
+	return clean if clean != "" else "Guest"
+
+
+# A name with nothing in it but letters, digits, spaces, hyphens and underscores, and no longer
+# than `most`. It can come out empty.
+static func plain(text: String, most: int) -> String:
 	var clean := ""
-	for c in player_name.left(100):
+	for c in text.left(100):
 		if c in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 -_":
 			clean += c
-	clean = clean.left(MAX_NAME).strip_edges()
-	return clean if clean != "" else "Guest"
+	return clean.strip_edges().left(most).strip_edges()
 
 
 # Identifies the messages and the game's numbers, so different versions refuse to play.
 static func rules_hash() -> PackedByteArray:
 	var worlds := WorldAtlas.WORLDS.keys().map(func(id: String) -> Array: return WorldAtlas.shapes(id).stops)
 	var rules := [VERSION, Tech.TYPES, Tech.NUMBERS, Tech.CONDITIONS, Mystery.EVENTS, Objective.TYPES, Campaign.STARTERS, WorldAtlas.WORLDS, worlds, Catalog.TYPES, Gear.ITEMS, Ability.TYPES, Ability.REST, Ability.SLOW, Gear.KAMIKAZE, Gear.GUN_SHARE, Gear.OWN_SHOT_SHARE, Match.BLAST_RADIUS, Match.MAX_TURNS, Match.MAX_ARMY, Match.CHARGE_MOVE, Match.MIN_CHANCE,
-			Match.MAX_CHANCE, Match.DISTANCE_PENALTY, Match.HEIGHT_BONUS, Match.TREE_COVER, Match.CROWDED, Match.BRISTLE_COVER, Match.BRISTLE_REFLECT, Match.SWARM, Match.CRUSH, Match.SPIKED_HIDE, Match.BRISTLE_DAMAGE, Terrain.HEIGHT_PER_RANGE, Terrain.COLS, Terrain.ROWS, Terrain.MAX_CLIMB, Terrain.RINGS, Terrain.ZONE, Match.ARMY_LIMITS]
+			Match.MAX_CHANCE, Match.DISTANCE_PENALTY, Match.HEIGHT_BONUS, Match.HIGH_GROUND, Fighter.MAX_NAME, Match.TREE_COVER, Match.CROWDED, Match.BRISTLE_COVER, Match.BRISTLE_REFLECT, Match.SWARM, Match.CRUSH, Match.SPIKED_HIDE, Match.BRISTLE_DAMAGE, Terrain.HEIGHT_PER_RANGE, Terrain.COLS, Terrain.ROWS, Terrain.DUEL, Terrain.MAX_CLIMB, Terrain.RINGS, Terrain.ZONE, Match.ARMY_LIMITS]
 	return var_to_str(rules).sha256_buffer()
 
 

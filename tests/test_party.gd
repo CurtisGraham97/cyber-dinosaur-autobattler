@@ -2,7 +2,7 @@ extends SceneTree
 # Battles for two to six players: whose go it is, with and without teams, and players leaving.
 # Then four copies of the game on this PC, joined through a stand-in for the relay: the lobby,
 # teams, dropped connections and everything a guest shouldn't be able to do.
-# Give a folder to save screenshots of the players' screens (not headless):
+# Give a folder to save screenshots of the players' screens (not headless, but with --audio-driver Dummy to keep it quiet):
 #
 #   godot --headless --path . --script tests/test_party.gd -- --relay=ws://127.0.0.1:9472 [folder]
 

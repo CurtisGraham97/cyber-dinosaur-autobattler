@@ -12,19 +12,20 @@ extends RefCounted
 #   charge   moves further until its first hit, which stuns
 #   pack     hits more often for each other one of these next to its target
 #   swarm, titan, plated  which of GROUPS it is in, if any
+#   skirmisher  its class on the screens; it has no matchups or rules of its own
 #   bristle  can raise its guard against melee instead of attacking; see Match
 # What else each can do is in Ability.
 const TYPES := {
-	"compy": {"name": "Compy", "tags": ["small", "swarm"], "hp": 11.0, "attack": 5.0, "range": 1, "move": 6, "accuracy": 80, "evasion": 15, "armour": 0.0, "cost": 10, "size": 6.3, "color": Color(0.7, 1.0, 0.3), "info": "Cheap and weak. Hides in trees. Enemies beside it aim worse."},
+	"compy": {"name": "Compy", "tags": ["small", "pack", "swarm"], "hp": 11.0, "attack": 5.0, "range": 1, "move": 6, "accuracy": 80, "evasion": 15, "armour": 0.0, "cost": 10, "size": 6.3, "color": Color(0.7, 1.0, 0.3), "info": "Cheap and weak. Hits more often in a pack. Enemies beside it aim worse."},
 	"raptor": {"name": "Raptor", "tags": ["small", "pack", "swarm"], "hp": 26.0, "attack": 10.5, "range": 1, "move": 6, "accuracy": 80, "evasion": 10, "armour": 0.0, "cost": 20, "size": 14.9, "color": Color(0.2, 0.9, 1.0), "info": "Fast. Hits more often in a pack, and can Pounce over anything."},
 	"ankylo": {"name": "Ankylo", "tags": ["plated"], "hp": 72.0, "attack": 9.0, "range": 1, "move": 3, "accuracy": 80, "evasion": 0, "armour": 20.0, "cost": 30, "size": 16.7, "color": Color(0.3, 1.0, 0.7), "info": "Slow, armoured tank. Its tail sweeps 3 hexes at once."},
 	"stego": {"name": "Stego", "tags": ["bristle", "plated"], "hp": 31.0, "attack": 12.0, "range": 1, "move": 4, "accuracy": 80, "evasion": 0, "armour": 0.0, "cost": 30, "size": 19.2, "color": Color(1.0, 0.3, 0.9), "info": "Its tail sweeps 3 hexes. Can Bristle: hard to hurt in melee, and melee misses hurt the attacker."},
-	"ptera": {"name": "Ptera", "tags": ["flying"], "hp": 31.0, "attack": 17.0, "range": 1, "move": 7, "accuracy": 80, "evasion": 15, "armour": 0.0, "cost": 30, "size": 15.5, "color": Color(0.75, 0.75, 1.0), "info": "Flies over anything. Hits harder the further it flew first."},
-	"dilo": {"name": "Dilo", "tags": ["small"], "hp": 30.0, "attack": 11.0, "range": 1, "move": 5, "accuracy": 80, "shot": {"attack": 20.0, "range": 2, "accuracy": 70, "vs": {"armour": 2.0}}, "evasion": 5, "armour": 0.0, "cost": 30, "size": 15.8, "color": Color(0.6, 0.8, 0.1), "info": "Acid spit does double damage to armour, or can blind instead."},
+	"ptera": {"name": "Ptera", "tags": ["flying", "skirmisher"], "hp": 31.0, "attack": 17.0, "range": 1, "move": 7, "accuracy": 80, "evasion": 15, "armour": 0.0, "cost": 30, "size": 15.5, "color": Color(0.75, 0.75, 1.0), "info": "Flies over anything. Hits harder the further it flew first."},
+	"dilo": {"name": "Dilo", "tags": ["small", "skirmisher"], "hp": 30.0, "attack": 11.0, "range": 1, "move": 5, "accuracy": 80, "shot": {"attack": 20.0, "range": 2, "accuracy": 70, "vs": {"armour": 2.0}}, "evasion": 5, "armour": 0.0, "cost": 30, "size": 15.8, "color": Color(0.6, 0.8, 0.1), "info": "Acid spit does double damage to armour, or can blind instead."},
 	"pachy": {"name": "Pachy", "tags": ["charge"], "hp": 42.0, "attack": 13.5, "range": 1, "move": 5, "accuracy": 80, "evasion": 5, "armour": 0.0, "cost": 30, "size": 13.4, "color": Color(1.0, 0.6, 0.4), "info": "Charges in. Its first hit stuns for a turn."},
 	"trike": {"name": "Trike", "tags": ["plated"], "hp": 50.0, "attack": 25.0, "range": 1, "move": 5, "accuracy": 80, "evasion": 0, "armour": 0.0, "cost": 40, "size": 19.5, "color": Color(1.0, 0.9, 0.2), "info": "Strong fighter. Friends beside it are harder to hit."},
 	"spino": {"name": "Spino", "tags": ["aquatic", "titan"], "hp": 75.0, "attack": 26.0, "range": 1, "move": 4, "accuracy": 80, "evasion": -5, "armour": 0.0, "cost": 50, "size": 24.1, "color": Color(0.3, 0.5, 1.0), "info": "Powerful. At home in water, and hits harder from it."},
-	"brachio": {"name": "Brachio", "tags": ["titan"], "hp": 150.0, "attack": 14.5, "range": 2, "move": 3, "accuracy": 75, "evasion": -10, "armour": 0.0, "cost": 50, "size": 29.7, "color": Color(0.8, 0.65, 0.5), "info": "Huge and very slow. Its Herdsong heals friends nearby."},
+	"brachio": {"name": "Brachio", "tags": ["titan"], "hp": 150.0, "attack": 14.5, "range": 1, "move": 3, "accuracy": 75, "evasion": -10, "armour": 0.0, "cost": 50, "size": 29.7, "color": Color(0.8, 0.65, 0.5), "info": "Huge and very slow. Its tail sweeps 3 hexes, and its Herdsong heals friends nearby."},
 	"trex": {"name": "T-rex", "tags": ["titan"], "hp": 92.0, "attack": 36.0, "range": 1, "move": 4, "accuracy": 75, "evasion": -5, "armour": 0.0, "cost": 60, "size": 21.9, "color": Color(1.0, 0.45, 0.15), "info": "Elite. Hits very hard, and eats the dead to heal."},
 }
 
@@ -40,7 +41,7 @@ const GROUPS := {
 # what came out of battles between armies of equal cost, so look again after changing stats.
 const EDGES := {
 	"ptera": {
-		"strong": {"ids": ["brachio", "trike", "pachy"], "why": "Picks its moment, dives in at full strength and is hard to hit back."},
+		"strong": {"ids": ["trike", "pachy"], "why": "Picks its moment, dives in at full strength and is hard to hit back."},
 		"weak": {"ids": ["raptor", "ankylo"], "why": "Raptors catch it and surround it. An Ankylo's armour soaks up its dives."}},
 	"dilo": {
 		"strong": {"ids": ["brachio", "trike", "pachy"], "why": "Spits before they can reach it, then bites as well."},
@@ -98,9 +99,11 @@ static func matchup(id: String) -> String:
 	return "%s: beats %s, weak to %s" % [info["name"], info["strong"], info["weak"]]
 
 
-# What class of dino it is, in a line for the screens: its group, or that it flies; or "".
+# What class of dino it is, in a line for the screens; or "".
 static func class_line(id: String) -> String:
-	return "Flying: goes over trees, water, cliffs and other dinos" if "flying" in tags(id) else matchup(id)
+	if "skirmisher" in tags(id):
+		return "Flying skirmisher: goes over trees, water, cliffs and other dinos" if "flying" in tags(id) else "Skirmisher: fights from a distance"
+	return matchup(id)
 
 
 # What a dino is good against, as {ids, why}, for its card.

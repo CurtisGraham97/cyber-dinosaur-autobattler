@@ -1,6 +1,7 @@
 class_name PauseMenu
 extends CanvasLayer
-# The menu on the Escape key: volumes, saving and leaving, and a Help tab with a card for each dino. Battle decides what can be done
+# Settings, on the Escape key and the gear in the corner: volumes, saving and leaving. The question mark beside it opens
+# Help, a card for each dino. Battle decides what can be done
 # (see `open`) and does it.
 
 signal save_asked
@@ -13,10 +14,11 @@ const WARNING := "Press again to leave"
 
 # Asked when Escape is pressed with the menu shut. Returns whether it had another use for the key.
 var before_opening := func() -> bool: return false
-# The cards on the Help tab.
+# The cards on the Help page.
 var guide := DinoGuide.new()
 
 var _shade := ColorRect.new()
+var _corners: Array[Button] = []
 var _tabs := {}
 var _plate: Control
 var _note: Label
@@ -31,11 +33,15 @@ func _ready() -> void:
 	layer = 20
 	process_mode = PROCESS_MODE_ALWAYS
 	# For the mouse, over the bottom right corner that every screen keeps free.
-	var corner := Rig.small_button(self, "Menu", toggle)
-	corner.theme = Rig.theme()
-	corner.position = Vector2(1196, 684)
-	corner.custom_minimum_size = Vector2(72, 28)
-	corner.focus_mode = Control.FOCUS_NONE
+	for help: bool in [false, true]:
+		var corner := _icon(self, help, open_help if help else toggle)
+		corner.theme = Rig.theme()
+		corner.theme_type_variation = Rig.SMALL
+		corner.position = Vector2(1234 if help else 1196, 678)
+		corner.custom_minimum_size = Vector2(34, 34)
+		corner.size = corner.custom_minimum_size
+		corner.focus_mode = Control.FOCUS_NONE
+		_corners.append(corner)
 
 	_shade.color = Color(Rig.INK, 0.65)
 	_shade.theme = Rig.theme()
@@ -49,18 +55,19 @@ func _ready() -> void:
 	guide.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_shade.add_child(guide)
 	for help: bool in [false, true]:
-		var tab := Rig.button(_shade, "Help" if help else "Menu", _show_tab.bind(help), false, false, 24)
+		var tab := _icon(_shade, help, _show_tab.bind(help))
 		tab.theme_type_variation = Rig.SEGMENT
 		tab.toggle_mode = true
-		tab.position = Vector2(644 if help else 440, 24)
-		tab.custom_minimum_size = Vector2(196, 48)
+		tab.position = Vector2(500 if help else 440, 24)
+		tab.custom_minimum_size = Vector2(52, 48)
 		_tabs[help] = tab
 	var shut := Rig.button(_shade, "Close", toggle)
 	shut.position = Vector2(1126, 26)
 	shut.custom_minimum_size.x = 130
-	Rig.heading(column, "Menu", 46)
+	Rig.heading(column, "Settings", 46)
 	Rig.stripes(column, Rect2(0, 0, 0, 14))
 	Sound.add_sliders(column)
+	Sound.add_mute(column)
 	Rig.space(column)
 	_note = Rig.wrapped(column, "", 15)
 	_note.custom_minimum_size.y = 44
@@ -69,6 +76,10 @@ func _ready() -> void:
 	_save_button = Rig.button(column, "Save", func() -> void: save_asked.emit())
 	_menu_button = Rig.button(column, "", _leave.bind(menu_asked))
 	_desktop_button = Rig.button(column, "", _leave.bind(desktop_asked))
+
+
+func _icon(parent: Node, help: bool, action: Callable) -> Button:
+	return Rig.icon_button(parent, "help" if help else "gear", "Help" if help else "Settings", action)
 
 
 # Before anything else, so that nothing on the screen can take the key.
@@ -85,13 +96,15 @@ func is_open() -> bool:
 
 func toggle() -> void:
 	_shade.visible = not _shade.visible
+	for corner in _corners:
+		corner.visible = not _shade.visible
 	_show_tab(false)
 	if _shade.visible:
 		get_viewport().gui_release_focus()
 	toggled.emit(_shade.visible)
 
 
-# Open the menu at the Help tab.
+# Open at the Help page.
 func open_help() -> void:
 	if not is_open():
 		toggle()

@@ -4,16 +4,25 @@ extends Node
 # these before anything else, so that it hears about every button. The files in
 # assets/audio are made by assets/audio/source/make_audio.py.
 
+signal mute_changed
+
 const FOLDER := "res://assets/audio/"
 const SETTINGS := "user://sound.cfg"
 const FADE := 1.2
 # Music is mastered loud, so sit it under the effects.
 const MUSIC_DB := -8.0
 const BUSES := ["Music", "Sounds"]
-# The music for each kind of fight. Anything else gets "battle".
-const FIGHTS := {"defend": "siege", "escort": "chase", "rescue": "chase", "boss": "boss"}
-# An online battle gets one of these at random.
-const DUELS := ["battle", "chase", "siege"]
+# The music for each kind of fight. Each battle gets one of its list at random, but not the
+# one from the battle before.
+const FIGHTS := {
+	"defend": ["siege", "steel", "hunt"],
+	"escort": ["chase", "stampede", "swarm"],
+	"rescue": ["chase", "stampede", "swarm"],
+	"boss": ["boss", "apex"],
+}
+# Any other fight, and online battles.
+const ANY_FIGHT := ["battle", "hunt", "swarm", "steel", "stampede"]
+const DUELS := ["battle", "chase", "siege", "hunt", "swarm", "steel", "stampede"]
 # What a dino's own attack sounds like. The rest only make the sound of the blow.
 const STRIKES := {
 	"compy": "bite", "raptor": "bite", "ptera": "bite", "spino": "bite", "trex": "bite",
@@ -27,8 +36,13 @@ static var _me: Sound
 # 0 to 1.
 var volumes := {"Music": 0.7, "Sounds": 0.8}
 
+# Silences both, and leaves the volumes as they are.
+var muted := false
+
 var _effects := AudioStreamPlayer.new()
 var _track := ""
+# The music of the latest battle.
+var _fought := ""
 var _player: AudioStreamPlayer
 
 
@@ -48,6 +62,7 @@ func _ready() -> void:
 	process_mode = PROCESS_MODE_ALWAYS
 	var file := ConfigFile.new()
 	file.load(SETTINGS)
+	muted = bool(file.get_value("volume", "muted", false))
 	for bus: String in BUSES:
 		if AudioServer.get_bus_index(bus) == -1:
 			AudioServer.add_bus()
@@ -75,23 +90,55 @@ static func add_sliders(parent: Node) -> void:
 		slider.custom_minimum_size.y = 32
 		slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		slider.focus_mode = Control.FOCUS_NONE
-		slider.value_changed.connect(func(value: float) -> void: _me._set_volume(bus, value))
+		slider.value_changed.connect(func(value: float) -> void:
+			_me._set_volume(bus, value)
+			# Whoever moves a slider wants to hear it.
+			set_muted(false))
 		slider.drag_ended.connect(func(_changed: bool) -> void:
 			play("click")
 			_me._save())
 		row.add_child(slider)
 
+
+# A switch that silences everything.
+static func add_mute(parent: Node) -> void:
+	var button := Rig.button(parent, "", func() -> void: pass)
+	button.theme_type_variation = Rig.SEGMENT
+	button.toggle_mode = true
+	button.focus_mode = Control.FOCUS_NONE
+	var show_state := func() -> void:
+		button.set_pressed_no_signal(_me.muted)
+		button.text = "Sound is off" if _me.muted else "Mute"
+		button.queue_redraw()
+	button.toggled.connect(set_muted)
+	button.draw.connect(func() -> void:
+		MapIcons.draw(button, "muted" if _me.muted else "sound", Vector2(30, button.size.y / 2.0), 13.0, Rig.DARK_TEXT if _me.muted else Color.WHITE))
+	_me.mute_changed.connect(show_state)
+	show_state.call()
+
+
+static func set_muted(on: bool) -> void:
+	if _me.muted == on:
+		return
+	_me.muted = on
+	for bus: String in BUSES:
+		_me._set_volume(bus, _me.volumes[bus])
+	_me._save()
+	_me.mute_changed.emit()
+
+
 func _set_volume(bus: String, value: float) -> void:
 	volumes[bus] = value
 	var i := AudioServer.get_bus_index(bus)
 	AudioServer.set_bus_volume_db(i, linear_to_db(value))
-	AudioServer.set_bus_mute(i, value <= 0.0)
+	AudioServer.set_bus_mute(i, muted or value <= 0.0)
 
 
 func _save() -> void:
 	var file := ConfigFile.new()
 	for bus in volumes:
 		file.set_value("volume", bus, volumes[bus])
+	file.set_value("volume", "muted", muted)
 	file.save(SETTINGS)
 
 
@@ -125,12 +172,15 @@ static func travel(continent: int) -> void:
 	music("map" if continent % 2 == 0 else "trek")
 
 
-# A battle, by its objective, or "" for an online one.
+# A battle, by its objective, or "" for an online one. Called all through the battle, so it
+# keeps to a track that fits.
 static func fight(objective: String) -> void:
-	if objective != "":
-		music(FIGHTS.get(objective, "battle"))
-	elif _me != null and not _me._track in DUELS:
-		music(DUELS.pick_random())
+	var tracks: Array = DUELS if objective == "" else FIGHTS.get(objective, ANY_FIGHT)
+	if _me == null or _me._track in tracks:
+		return
+	var fresh := tracks.filter(func(track: String) -> bool: return track != _me._fought)
+	_me._fought = fresh.pick_random()
+	music(_me._fought)
 
 
 func _change_music(track: String) -> void:

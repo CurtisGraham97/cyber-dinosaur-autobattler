@@ -1,6 +1,6 @@
 extends SceneTree
 # The Escape menu, saving in the middle of a battle, turning the camera and having it follow
-# dinos, going through them with Tab, and the gold setting for online battles. Uses the real save files, and puts them back.
+# dinos, going through them with Tab, and the gold setting for online battles. Uses the real save and settings files, and puts them back.
 # Give a folder to save screenshots (not headless).
 
 var failures := 0
@@ -12,7 +12,7 @@ var kept := {}
 func _initialize() -> void:
 	if not OS.get_cmdline_user_args().is_empty():
 		folder = OS.get_cmdline_user_args()[0]
-	for path: String in [Campaign.SAVE, Campaign.FIGHT_SAVE]:
+	for path: String in [Campaign.SAVE, Campaign.FIGHT_SAVE, Sound.SETTINGS]:
 		if FileAccess.file_exists(path):
 			kept[path] = FileAccess.get_file_as_bytes(path)
 		Campaign.erase_save(path)
@@ -32,18 +32,51 @@ func _run() -> void:
 	_escape()
 	_expect(not battle.menu.is_open() and not paused, "and closes it")
 
+	await _test_icons()
 	await _test_help()
 	await _test_saving()
 	await _test_camera()
 	await _test_tab()
 	await _test_gold()
 
-	for path: String in [Campaign.SAVE, Campaign.FIGHT_SAVE]:
+	for path: String in [Campaign.SAVE, Campaign.FIGHT_SAVE, Sound.SETTINGS]:
 		Campaign.erase_save(path)
 		if kept.has(path):
 			FileAccess.open(path, FileAccess.WRITE).store_buffer(kept[path])
 	print("ALL PASSED" if failures == 0 else "%d FAILED" % failures)
 	quit(failures)
+
+
+# The gear and question mark in the corner, and the mute switch.
+func _test_icons() -> void:
+	var corner := battle.menu.get_children().filter(func(n: Node) -> bool: return n is Button)
+	_expect(corner.map(func(b: Button) -> String: return b.tooltip_text) == ["Settings", "Help"], "the corner has both icons")
+	_expect(corner.all(func(b: Button) -> bool: return root.get_visible_rect().encloses(b.get_global_rect())), "and they are all on the screen")
+	corner[1].pressed.emit()
+	_expect(battle.menu.is_open() and battle.menu.guide.visible, "the question mark opens Help")
+	_escape()
+	corner[0].pressed.emit()
+	_expect(battle.menu.is_open() and battle.menu._plate.visible, "the gear opens the settings")
+	var was := Sound._me.muted
+	var volumes := Sound._me.volumes.duplicate()
+	Sound.set_muted(false)
+	var switch: Button = battle.menu._plate.find_children("*", "Button", true, false).filter(func(b: Button) -> bool: return b.text == "Mute")[0]
+	switch.button_pressed = true
+	var music := AudioServer.get_bus_index("Music")
+	var file := ConfigFile.new()
+	file.load(Sound.SETTINGS)
+	_expect(AudioServer.is_bus_mute(music) and AudioServer.is_bus_mute(AudioServer.get_bus_index("Sounds")) and file.get_value("volume", "muted"), "mute silences everything and is remembered")
+	_expect(Sound._me.volumes == volumes, "and keeps the volumes")
+	await _shot("muted")
+	switch.button_pressed = false
+	_expect(not Sound._me.muted and AudioServer.is_bus_mute(music) == (volumes["Music"] <= 0.0), "pressing it again brings the sound back")
+	Sound.set_muted(true)
+	var slider: HSlider = battle.menu._plate.find_children("*", "HSlider", true, false)[0]
+	slider.value = 0.5 if volumes["Music"] != 0.5 else 0.6
+	_expect(not Sound._me.muted and not switch.button_pressed, "and so does moving a slider")
+	slider.value = volumes["Music"]
+	Sound.set_muted(was)
+	_escape()
 
 
 # The cards about each dino, from the title and from the menu.
@@ -60,14 +93,14 @@ func _test_help() -> void:
 		_expect(guide._card.size.y <= 613.0 and guide._card.size.x <= 977.0, "%s's card fits (%s)" % [id, guide._card.size])
 		await _shot("card_" + id)
 	battle.menu._tabs[false].pressed.emit()
-	_expect(not guide.visible and battle.menu._plate.visible, "the other tab is the menu")
+	_expect(not guide.visible and battle.menu._plate.visible, "the gear goes to the settings")
 	await _shot("menu_tab")
 	battle.menu._tabs[true].pressed.emit()
 	_expect(guide.visible and guide.showing == Catalog.TYPES.keys()[-1], "Help comes back to the same card")
 	_escape()
 	_expect(not battle.menu.is_open() and not paused, "escape closes it")
 	_escape()
-	_expect(battle.menu._plate.visible and not guide.visible, "and it opens at the menu")
+	_expect(battle.menu._plate.visible and not guide.visible, "and it opens at the settings")
 	_escape()
 
 
@@ -357,7 +390,10 @@ func _test_gold() -> void:
 			cost += Catalog.cost(entry["id"]) + Gear.value(entry["gear"])
 		_expect((cost <= 1200) == case[3] and (Match.check_army(army, 0, land, host.budget) == "") == case[3], "an army of %d gold is %s" % [cost, "allowed" if case[3] else "refused"])
 	# The biggest army anyone could send has to fit in a message.
-	var biggest := Wire.encode({"type": "army", "entries": _army(land, "brachio", all, Match.MAX_ARMY)}).size()
+	var named := _army(land, "brachio", all, Match.MAX_ARMY)
+	for entry in named:
+		Fighter.rename(entry, "W".repeat(99))
+	var biggest := Wire.encode({"type": "army", "entries": named}).size()
 	print("the biggest army is %d of %d bytes" % [biggest, Wire.MAX_FROM_GUEST])
 	_expect(biggest <= Wire.MAX_FROM_GUEST, "the biggest army can be sent")
 	for budget in [0, 50000]:
@@ -367,7 +403,7 @@ func _test_gold() -> void:
 
 
 func _army(land: Terrain, id: String, gear: Dictionary, count: int) -> Array:
-	var spots := land.cells.keys().filter(func(hex: Vector2i) -> bool: return hex.x >= Terrain.PLAYER_COLS.x and hex.x <= Terrain.PLAYER_COLS.y and land.can_stand(hex, Catalog.tags(id)))
+	var spots := land.cells.keys().filter(func(hex: Vector2i) -> bool: return land.in_zone(hex, 0) and land.can_stand(hex, Catalog.tags(id)))
 	return range(count).map(func(i: int) -> Dictionary: return {"id": id, "hex": spots[i], "gear": gear.duplicate()})
 
 

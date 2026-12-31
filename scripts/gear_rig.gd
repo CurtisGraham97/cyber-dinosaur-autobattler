@@ -7,6 +7,10 @@ extends RefCounted
 const MODEL := "res://assets/models/gear/%s/%s_%d.glb"
 const TECH_MODEL := "res://assets/models/gear/tech/%s.glb"
 const BONE := "mount_weapon"
+# Dinos whose implant also plates part of the body, and the bone that part moves with. The
+# model is in the dino's own metres, where it sits at rest.
+const PLATED := {"trike": "head"}
+const PLATING := "res://assets/models/%s/%s_implant.glb"
 # How square the armour's arch is, as in build_gear.py.
 const SQUARE := 2.4
 
@@ -71,6 +75,9 @@ static func attach(model: Node3D, id: String, gear: Dictionary) -> float:
 	holder.transform = rest.affine_inverse() * Transform3D(Basis.IDENTITY, rest.origin)
 	follower.add_child(holder)
 
+	if gear.has("implant") and PLATED.has(id):
+		_fit_plating(model, skeleton, id)
+
 	var body: Dictionary = SEAT.merged(BODIES[id], true)
 	var top := 0.0
 	for item in gear:
@@ -95,6 +102,28 @@ static func attach(model: Node3D, id: String, gear: Dictionary) -> float:
 			_:
 				top = rest.origin.y + _fit_weapon(scene, body, ROCKETS if item == "rockets" else 1.0)
 	return top
+
+
+# Plates over a part of the body, such as the trike's frill, that move with its bone.
+static func _fit_plating(model: Node3D, skeleton: Skeleton3D, id: String) -> void:
+	var bone := skeleton.find_bone(PLATED[id])
+	if bone == -1 or not ResourceLoader.exists(PLATING % [id, id]):
+		return
+	var follower := BoneAttachment3D.new()
+	follower.name = "Plating"
+	skeleton.add_child(follower)
+	follower.bone_name = PLATED[id]
+	var rest := skeleton.get_bone_global_rest(bone)
+	follower.transform = rest
+	var node: Node3D = skeleton
+	while node != model:
+		rest = node.transform * rest
+		node = node.get_parent()
+	var scene: Node3D = load(PLATING % [id, id]).instantiate()
+	# Back to where the model itself starts.
+	scene.transform = rest.affine_inverse()
+	follower.add_child(scene)
+	_mark(scene)
 
 
 # Dinos of a kind share these materials, so this only has work to do the first time.

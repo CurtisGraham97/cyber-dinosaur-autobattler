@@ -62,7 +62,7 @@ static func seats(p_teams: Array) -> Array:
 # Start choosing armies on a new map.
 func begin() -> void:
 	stage = Stage.SETUP
-	_terrain.generate(_random(1_000_000), names.size())
+	_terrain.generate(_random(1_000_000), names.size(), true)
 	_armies = names.map(func(_n: String) -> Array: return [])
 	_rematch = _each(false)
 	_out = _each(false)
@@ -177,6 +177,11 @@ func _receive_army(player: int, entries: Array) -> void:
 	if Match.check_army(entries, _seats[player], _terrain, budget) != "":
 		_notice(player, "bad_army", player)
 		return
+	# Everyone is sent these, so names are cleaned first.
+	entries = entries.duplicate(true)
+	for entry in entries:
+		if entry.has("name"):
+			Fighter.rename(entry, entry["name"])
 	_armies[player] = entries
 	if [] in _armies:
 		_tell_others(player, "ready")

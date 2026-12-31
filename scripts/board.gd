@@ -7,8 +7,8 @@ extends Node3D
 
 const TILE_DEPTH := 5.0
 const SCREEN := Vector2(1280, 720)
-# The part of the screen the map is fitted to when zoomed right out, clear of the HUD.
-const MAP_AREA := Rect2(15, 110, 1250, 485)
+# The part of the screen the map is fitted to when zoomed right out, between the bars.
+const MAP_AREA := Rect2(15, 78, 1250, 460)
 # Camera angles in degrees: how far it is turned at first, and how steeply it looks down.
 const YAW := 15.0
 const PITCH := 45.0

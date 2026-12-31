@@ -19,9 +19,10 @@ const TURN_SPEED := 110.0
 const GLIDE := 9.0
 const FAR := 60.0
 const CLOSE_UP := 9.0  # Pixels per metre from which there is room to name weapons.
+# What the bars along the top and bottom leave of the screen.
+const FIELD := Rect2(0, 62, 1280, 486)
 
-const PREP_HINT := "Click a dino for attachments, drag to move, right-click to sell."
-
+const PREP_HINT := "Click a dino for attachments or a name, drag to move, right-click to sell."
 
 # Playback, in seconds.
 const STEP_TIME := 0.28
@@ -47,8 +48,12 @@ var roster: Array[Dictionary] = []
 # The enemies as {id, hex, gear, power}, shown during PREP so players can plan, and the
 # convoy if there is one. Campaigns only.
 var wave: Array[Dictionary] = []
-# The roster or wave entry shown in the attachments panel; empty for none.
+# The roster or wave entry shown on the stat card; empty for none.
 var selected: Dictionary = {}
+# In an online army: showing the dinos for sale, even with one selected; and typing a name for
+# the selected one.
+var _shopping := true
+var _naming := false
 var drag_index := -1
 var drag_offset := Vector2.ZERO
 var drag_hex := Vector2i.ZERO
@@ -72,6 +77,8 @@ var game: Match
 var chosen := -1
 # A dino picked only to see its stats, or -1.
 var inspected := -1
+# Whoever is doing what is being played, or the last to, or -1.
+var _acting := -1
 # True while events are playing or the computer is taking its turn.
 var busy := false
 # Skips all playback; for tests.
@@ -112,14 +119,21 @@ var aiming := false
 var shooting := false
 var _aimed_for := []
 
-# The plate at the top: the objective, how it is going, the turn, and below them what is
-# happening and what the mouse is over.
-var hud: PanelContainer
+# On the bar at the top: what to do before a battle, the objective, how it is going and the turn.
+var stage_label: Label
 var info_label: Label
 var progress_label: Label
 var turn_label: Label
+# On the toolbar: what is happening, and what the mouse is over.
 var status_label: Label
 var hex_label: Label
+var _fitted_status := ""
+# Where the mouse was last seen.
+var _mouse := Vector2(-1, -1)
+# How to work the view, while there are no stats to show.
+var keys_help := VBoxContainer.new()
+# What the chosen dino can do. They stay in their places, greyed when they can't be used.
+var slots := Control.new()
 var interact_button: Button
 var bomb_button: Button
 # Uses what the chosen dino can do instead of attacking; see Ability.
@@ -128,15 +142,13 @@ var melee_button: Button
 var ranged_button: Button
 var fight_button: Button
 var map_button: Button
-var gear_panel: PanelContainer
-var gear_title: Label
+var gear_box := VBoxContainer.new()
 var stat_card := StatCard.new()
+var hit_card := HitCard.new()
 var gear_buttons := {}
 # Dinos for sale, for an online battle.
 var army_bar := HBoxContainer.new()
 var army_buttons := {}
-# Shown while there are no stats to show.
-var panel_hint: Label
 # Whose turn it is: everyone in order, and a plate that drops when it is this player's.
 var rail := TurnRail.new()
 var turn_plate := TurnPlate.new()
@@ -159,91 +171,11 @@ func _ready() -> void:
 func _build_ui() -> void:
 	var ui := CanvasLayer.new()
 	add_child(ui)
-
-	hud = _add_plate(ui, Vector2(14, 10))
-	hud.position = Vector2(16, 12)
-	var lines := VBoxContainer.new()
-	lines.add_theme_constant_override("separation", 0)
-	# Shrink again after a long message.
-	lines.minimum_size_changed.connect(func() -> void: hud.reset_size.call_deferred())
-	hud.add_child(lines)
-	var heading := HBoxContainer.new()
-	heading.add_theme_constant_override("separation", 22)
-	lines.add_child(heading)
-	info_label = Rig.heading(heading, "", 26)
-	progress_label = Rig.heading(heading, "", 20, Rig.GOLD)
-	Rig.space(heading)
-	turn_label = Rig.heading(heading, "", 20, Rig.CYAN)
-	for label: Label in [progress_label, turn_label]:
-		label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	status_label = Rig.wrapped(lines, "", 15, Rig.TEXT)
-	hex_label = Rig.wrapped(lines, "", 13)
-	hex_label.custom_minimum_size.y = 20
-
-	# The control panel, along the bottom.
-	Rig.band(ui, Rect2(0, 606, 1280, 114)).mouse_filter = Control.MOUSE_FILTER_STOP
-	Rig.stripes(ui, Rect2(0, 596, 1280, 12))
-	panel_hint = Rig.label(ui, "Click a dino to see its stats.", 16, Rig.SOFT)
-	panel_hint.position = Vector2(24, 646)
-	panel_hint.theme = Rig.theme()
-
-	var camera_label := Rig.label(ui, "W A S D: move the view    Q E: turn it    Scroll wheel: zoom    Tab: next dino    Esc: unselect / menu", 13, Rig.SOFT)
-	camera_label.theme = Rig.theme()
-	camera_label.position = Vector2(20, 570)
-	# The map is behind it.
-	camera_label.add_theme_color_override("font_outline_color", Rig.INK)
-	camera_label.add_theme_constant_override("outline_size", 6)
-
-	# Online there is no luck in the shop: every dino is on sale.
-	army_bar.position = Vector2(16, 614)
-	army_bar.theme = Rig.theme()
-	ui.add_child(army_bar)
-	for id in Catalog.TYPES:
-		var b := Rig.small_button(army_bar, "%s\n%dg" % [Catalog.get_type(id)["name"], Catalog.cost(id)], _buy_dino.bind(id))
-		b.custom_minimum_size = Vector2(84, 98)
-		b.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
-		b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		b.expand_icon = true
-		b.add_theme_constant_override("line_spacing", -8)
-		b.tooltip_text = "\n".join([Catalog.get_type(id)["info"], Catalog.class_line(id)]).strip_edges()
-		army_buttons[id] = b
-
-	interact_button = _place_button(ui, Rect2(1010, 538, 252, 50), func() -> void: _command({"type": "interact", "unit": chosen}), true)
-	bomb_button = _place_button(ui, Rect2(750, 516, 252, 72), _on_bomb_pressed, true)
-	ability_button = _place_button(ui, Rect2(750, 516, 252, 72), _on_ability_pressed, true)
-	# Pointing at it shows how far it reaches.
-	ability_button.mouse_entered.connect(func() -> void: _show_reach(true))
-	ability_button.mouse_exited.connect(func() -> void: _show_reach(false))
-	melee_button = _place_button(ui, Rect2(0, 516, 150, 72), _pick_attack.bind(false))
-	ranged_button = _place_button(ui, Rect2(0, 516, 150, 72), _pick_attack.bind(true))
-	for button: Button in [bomb_button, ability_button, melee_button, ranged_button]:
-		button.add_theme_font_size_override("font_size", 20)
-		button.add_theme_constant_override("line_spacing", -6)
-	fight_button = _place_button(ui, Rect2(1010, 616, 252, 52), _on_fight_pressed, true)
-	map_button = _place_button(ui, Rect2(1010, 674, 176, 40), _on_map_pressed)
-
-	rail.position = Vector2(16, 10)
-	rail.size = Vector2(1248, TurnRail.TALL)
-	rail.hide()
+	ui.add_child(hit_card)
+	_build_toolbar(ui)
 	ui.add_child(turn_plate)
-	ui.add_child(rail)
+	_build_top_bar(ui)
 
-	gear_panel = _add_plate(ui, Vector2(10, 8))
-	gear_panel.position = Vector2(550, 12)
-	var gear_rows := VBoxContainer.new()
-	gear_panel.add_child(gear_rows)
-	gear_title = Rig.heading(gear_rows, "", 18)
-	var weapon_row := HBoxContainer.new()
-	var defence_row := HBoxContainer.new()
-	gear_rows.add_child(weapon_row)
-	gear_rows.add_child(defence_row)
-	for item in Gear.ITEMS:
-		var b := Rig.small_button(gear_rows if item == "implant" else weapon_row if Gear.is_weapon(item) else defence_row, "", _fit_gear.bind(item))
-		b.custom_minimum_size.x = 170
-		gear_buttons[item] = b
-
-	stat_card.portraits = screen.portraits
-	ui.add_child(stat_card)
 	screen.fight_requested.connect(_start_mission)
 	screen.online_requested.connect(func() -> void: lobby.open())
 	screen.told.connect(_tell)
@@ -263,17 +195,170 @@ func _build_ui() -> void:
 	menu.desktop_asked.connect(_exit_to_desktop)
 
 
-func _add_plate(ui: Node, padding: Vector2) -> PanelContainer:
-	var plate := PanelContainer.new()
-	plate.theme = Rig.theme()
-	plate.add_theme_stylebox_override("panel", Rig.plate_style(padding))
-	ui.add_child(plate)
-	return plate
+# Along the top: whose turn it is, or what to do before the battle, then the objective, how it is
+# going and the turn.
+func _build_top_bar(ui: Node) -> void:
+	var bar := _add_bar(ui, Rect2(0, 0, 1280, FIELD.position.y))
+	Rig.band(bar, Rect2(0, 0, 1280, FIELD.position.y))
+	rail.position = Vector2(12, 3)
+	rail.size = Vector2(800, TurnRail.TALL)
+	rail.hide()
+	bar.add_child(rail)
+	stage_label = Rig.heading(bar, "", 32)
+	stage_label.position = Vector2(16, 12)
+	var row := HBoxContainer.new()
+	row.position = Vector2(828, 4)
+	row.size = Vector2(436, 50)
+	row.add_theme_constant_override("separation", 14)
+	bar.add_child(row)
+	var column := VBoxContainer.new()
+	column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	column.alignment = BoxContainer.ALIGNMENT_CENTER
+	column.add_theme_constant_override("separation", 0)
+	row.add_child(column)
+	info_label = Rig.heading(column, "", 22)
+	progress_label = Rig.heading(column, "", 17, Rig.GOLD)
+	for label: Label in [info_label, progress_label]:
+		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		_cut_short(label)
+	turn_label = Rig.heading(row, "", 22, Rig.CYAN)
+	turn_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+
+
+# Along the bottom: a line for what is happening and what the mouse is over, and below it the dino
+# that is picked, what it can do now, and the buttons to move things along.
+func _build_toolbar(ui: Node) -> void:
+	var bar := _add_bar(ui, Rect2(0, FIELD.end.y, 1280, 720 - FIELD.end.y))
+	Rig.band(bar, Rect2(0, 0, 1280, bar.size.y))
+	Rig.stripes(bar, Rect2(0, 0, 1280, 8))
+	var strip := ColorRect.new()
+	strip.color = Rig.INK
+	strip.position = Vector2(0, 8)
+	strip.size = Vector2(1280, 23)
+	strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bar.add_child(strip)
+	var line := HBoxContainer.new()
+	line.position = Vector2(14, 0)
+	line.size = Vector2(1252, 23)
+	line.add_theme_constant_override("separation", 20)
+	line.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	strip.add_child(line)
+	status_label = Rig.label(line, "", 15)
+	status_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_cut_short(status_label)
+	hex_label = Rig.label(line, "", 13, Rig.SOFT)
+
+	# Below here everything starts at the same height.
+	var top := 36.0
+	keys_help.position = Vector2(24, top + 14.0)
+	keys_help.add_theme_constant_override("separation", 6)
+	keys_help.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bar.add_child(keys_help)
+	Rig.heading(keys_help, "Click a dino to see its stats", 24)
+	Rig.label(keys_help, "W A S D: move the view      Q E: turn it      Scroll wheel: zoom\nTab: next dino      Esc: unselect / settings", 14, Rig.SOFT)
+
+	stat_card.portraits = screen.portraits
+	stat_card.position = Vector2(12, top)
+	stat_card.rename_asked.connect(_rename.bind(true))
+	stat_card.named.connect(_on_renamed)
+	bar.add_child(stat_card)
+
+	# What the picked dino can do, always in the same places.
+	slots.position = Vector2(782, top)
+	slots.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bar.add_child(slots)
+	melee_button = _add_slot(Rect2(0, 0, 95, 63), _pick_attack.bind(false))
+	ranged_button = _add_slot(Rect2(99, 0, 95, 63), _pick_attack.bind(true))
+	ability_button = _add_slot(Rect2(198, 0, 126, 63), _on_ability_pressed)
+	# Pointing at it shows how far it reaches.
+	ability_button.mouse_entered.connect(func() -> void: _show_reach(true))
+	ability_button.mouse_exited.connect(func() -> void: _show_reach(false))
+	bomb_button = _add_slot(Rect2(0, 67, 160, 63), _on_bomb_pressed)
+	interact_button = _add_slot(Rect2(164, 67, 160, 63), func() -> void: _command({"type": "interact", "unit": chosen}))
+
+	fight_button = _place_button(bar, Rect2(1114, top, 152, 84), _on_fight_pressed, true)
+	map_button = _place_button(bar, Rect2(1114, top + 94.0, 76, 34), _on_map_pressed)
+	map_button.theme_type_variation = Rig.SMALL
+	map_button.size = map_button.custom_minimum_size
+
+	# Online there is no luck in the shop: every dino is on sale.
+	army_bar.position = Vector2(12, top)
+	bar.add_child(army_bar)
+	for id in Catalog.TYPES:
+		var b := Rig.small_button(army_bar, "%s\n%dg" % [Catalog.get_type(id)["name"], Catalog.cost(id)], _buy_dino.bind(id))
+		b.custom_minimum_size = Vector2(95, StatCard.TALL)
+		b.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
+		b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		b.expand_icon = true
+		b.add_theme_constant_override("line_spacing", -8)
+		b.tooltip_text = "\n".join([Catalog.get_type(id)["info"], Catalog.class_line(id)]).strip_edges()
+		army_buttons[id] = b
+	_build_gear_box(bar, Rect2(510, top, 594, StatCard.TALL))
+
+
+# The attachments for a dino in an online army, beside its card. The two take the place of the
+# dinos for sale.
+func _build_gear_box(bar: Node, place: Rect2) -> void:
+	gear_box.position = place.position
+	gear_box.size = place.size
+	gear_box.add_theme_constant_override("separation", 4)
+	bar.add_child(gear_box)
+	var top := HBoxContainer.new()
+	gear_box.add_child(top)
+	Rig.heading(top, "Attachments", 22).size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	Rig.space(top)
+	Rig.small_button(top, "Buy more dinos", _unselect).custom_minimum_size.x = 150
+	var grid := GridContainer.new()
+	grid.columns = 3
+	grid.add_theme_constant_override("h_separation", 4)
+	grid.add_theme_constant_override("v_separation", 3)
+	gear_box.add_child(grid)
+	for item in Gear.ITEMS:
+		var b := Rig.small_button(grid, "", _fit_gear.bind(item))
+		b.custom_minimum_size = Vector2(195, 30)
+		gear_buttons[item] = b
+
+
+# A bar that the mouse can't reach the map through.
+func _add_bar(ui: Node, place: Rect2) -> Control:
+	var bar := Control.new()
+	bar.theme = Rig.theme()
+	bar.position = place.position
+	bar.size = place.size
+	bar.mouse_force_pass_scroll_events = false
+	ui.add_child(bar)
+	return bar
+
+
+func _add_slot(place: Rect2, action: Callable) -> Button:
+	var slot := Rig.small_button(slots, "", action, true)
+	slot.position = place.position
+	slot.custom_minimum_size = place.size
+	slot.size = place.size
+	slot.focus_mode = Control.FOCUS_NONE
+	slot.add_theme_constant_override("line_spacing", -5)
+	return slot
+
+
+func _cut_short(label: Label) -> void:
+	label.clip_text = true
+	label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+
+
+# Long news in smaller letters, so that all of it can be read.
+func _fit_status() -> void:
+	if status_label.text == _fitted_status:
+		return
+	_fitted_status = status_label.text
+	var font := status_label.get_theme_font("font")
+	var size := 15
+	while size > 11 and font.get_string_size(_fitted_status, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x > 1000.0:
+		size -= 1
+	status_label.add_theme_font_size_override("font_size", size)
 
 
 func _place_button(ui: Node, rect: Rect2, action: Callable, primary := false) -> Button:
-	var button := Rig.button(ui, "", action, primary, false, 25 if primary else 19)
-	button.theme = Rig.theme()
+	var button := Rig.button(ui, "", action, primary, false, 20 if primary else 16)
 	button.position = rect.position
 	button.custom_minimum_size = rect.size
 	return button
@@ -344,40 +429,124 @@ func _input(event: InputEvent) -> void:
 
 
 func _show_hex_info(mouse: Vector2) -> void:
+	_mouse = mouse
 	if phase == Phase.MAP:
 		return
-	var hex := board.pick(mouse)
+	var hex := board.pick(mouse) if FIELD.has_point(mouse) else Board.NO_HEX
 	hex_label.text = "" if hex == Board.NO_HEX else terrain.describe(hex)
-	if phase != Phase.BATTLE or busy or chosen == -1:
+
+
+# Over an enemy, say how likely the chosen dino is to hit it, before anything is clicked.
+func _update_hit_card() -> void:
+	var i := -1
+	if phase == Phase.BATTLE and not busy and chosen != -1 and _can_move_camera() and FIELD.has_point(_mouse):
+		i = _unit_at(_mouse)
+	if i == -1 or game.fighters[i].side == game.fighters[chosen].side:
+		hit_card.hide()
 		return
-	# Over a target, explain the chance to hit instead.
-	var i := _unit_at(mouse)
 	var f := game.fighters[chosen]
+	var target := game.fighters[i]
 	if aiming:
-		if i != -1 and f.action() == "pounce" and game.ability_problem(f, i) == "":
-			var landing := game.pounce_hex(f, game.fighters[i], f.hex)
-			hex_label.text = "%d%% to hit:  %s" % [game.hit_chance(f, game.fighters[i], landing), ",  ".join(
-					game.hit_factors(f, game.fighters[i], landing).map(func(factor: Array) -> String: return "%s %+d" % factor))]
+		_show_ability_odds(f, target)
+	else:
+		_show_attack_odds(f, target)
+	var u := units[i]
+	var half_width := maxf(u.figure.radius * board.zoom, 30.0)
+	hit_card.put_beside(Rect2(u.position - Vector2(half_width, u.figure_height), Vector2(half_width * 2.0, u.figure_height)), FIELD.grow(-6.0), units[chosen].position.x > u.position.x)
+
+
+# A dino's name, with what kind it is if that doesn't say.
+func _full_name(f: Fighter) -> String:
+	var kind: String = Catalog.get_type(f.type_id)["name"]
+	return f.display_name if f.display_name == kind else "%s (%s)" % [f.display_name, kind]
+
+
+func _show_attack_odds(f: Fighter, target: Fighter) -> void:
+	for ranged: bool in [shooting, not shooting]:
+		if game.is_spent(f, "attack", ranged) or not game.can_hit(f, target, f.hex, ranged):
+			continue
+		var notes := _attack_notes(f, target, f.hex, ranged)
+		if ranged != shooting:
+			notes.push_front("Only its %s attack reaches. The first click switches to it." % ("ranged" if ranged else "melee"))
+		hit_card.show_odds(game.hit_chance(f, target, f.hex, ranged), "%s attack on %s" % ["Ranged" if ranged else "Melee", _full_name(target)],
+				game.hit_factors(f, target, f.hex, ranged), _harm_text(f, target, f.hex, ranged), notes)
 		return
-	if i != -1 and not game.is_spent(f, "attack", shooting) and game.can_hit(f, game.fighters[i], f.hex, shooting):
-		var parts := game.hit_factors(f, game.fighters[i], f.hex, shooting).map(func(factor: Array) -> String: return "%s %+d" % factor)
-		hex_label.text = "%d%% to hit:  %s" % [game.hit_chance(f, game.fighters[i], f.hex, shooting), ",  ".join(parts)]
-		var edge := game.edge_share(f, game.fighters[i], shooting)
-		if edge > 1.0:
-			hex_label.text += ".  %s: %d%% more damage" % ["Crush" if "titan" in f.tags else "Swarm", roundi((edge - 1.0) * 100.0)]
-		for boost in game.boosts(f, game.fighters[i], shooting):
-			hex_label.text += ".  %s: %d%% more damage" % boost
-		var back := game.thorns(f, game.fighters[i], shooting, true)
-		if back > 0.0:
-			hex_label.text += ".  Spikes: %d%% comes back" % roundi(back * 100.0)
-		var braced := game.bristle_share(f, game.fighters[i], shooting)
-		if braced < 1.0:
-			hex_label.text += ".  Bristling: %d%% less damage" % roundi((1.0 - braced) * 100.0)
-		var others := 0 if shooting else game.swept(f, game.fighters[i], f.hex).size()
+	hit_card.show_odds(-1, _full_name(target), [], _why_not(f, target))
+
+
+func _show_ability_odds(f: Fighter, target: Fighter) -> void:
+	var title := "%s on %s" % [Ability.TYPES[f.type_id]["name"], _full_name(target)]
+	var problem := game.ability_problem(f, target.index)
+	if problem != "":
+		hit_card.show_odds(-1, title, [], problem)
+	elif f.action() == "pounce":
+		var landing := game.pounce_hex(f, target, f.hex)
+		hit_card.show_odds(game.hit_chance(f, target, landing), title, game.hit_factors(f, target, landing), _harm_text(f, target, landing, false), _attack_notes(f, target, landing, false))
+	else:
+		var others := game.spat_on(f, target).size() - 1
+		hit_card.show_odds(100, title, [], "%d%% less likely to hit" % f.value("blind"), ["Never misses. Lasts until its next go ends."] + ([] if others == 0 else ["Also blinds %d beside it." % others]))
+
+
+# Why neither of a dino's attacks can be used on an enemy.
+func _why_not(f: Fighter, target: Fighter) -> String:
+	if "unarmed" in f.tags:
+		return "It can't attack"
+	var left := [false, true].filter(func(ranged: bool) -> bool: return not game.is_spent(f, "attack", ranged) and (f.shot_range > 0 or not ranged))
+	if left.is_empty():
+		return "No attack left"
+	if left.any(func(ranged: bool) -> bool: return game.in_range(f, target, f.hex, ranged)):
+		return "A cliff is in the way"
+	return "Out of reach: %d hexes away" % Hex.distance(f.hex, target.hex)
+
+
+# Roughly what an attack from a hex would do if it hit.
+func _harm_text(f: Fighter, target: Fighter, from: Vector2i, ranged: bool) -> String:
+	var amount := game.strength(f, from, f.used, ranged) * game.felt_share(f, target, ranged, from) * game.shrug_share(target)
+	# Others in a shield line take their part of it.
+	amount /= 1.0 + game.line_of(target).size()
+	var vs := f.vs(ranged)
+	if amount >= target.toughness(vs):
+		return "A hit would kill it"
+	var lost := 0.0
+	for layer: Array in [[target.shield, vs["shield"]], [target.armour, vs["armour"]], [target.hp, vs["flesh"]]]:
+		var taken := minf(layer[0], amount * layer[1])
+		lost += taken
+		amount -= taken / layer[1]
+	return "About %d damage of its %d" % [roundi(lost), ceili(target.shield + target.armour + target.hp)]
+
+
+# What else there is to know about an attack from a hex.
+func _attack_notes(f: Fighter, target: Fighter, from: Vector2i, ranged: bool) -> Array:
+	var notes := []
+	var edge := game.edge_share(f, target, ranged)
+	if edge > 1.0:
+		notes.append("%s: %d%% more damage" % ["Crush" if "titan" in f.tags else "Swarm", roundi((edge - 1.0) * 100.0)])
+	for boost in game.boosts(f, target, ranged, from):
+		notes.append("%s: %d%% more damage" % boost)
+	var braced := game.bristle_share(f, target, ranged)
+	if braced < 1.0:
+		notes.append("Bristling: %d%% less damage" % roundi((1.0 - braced) * 100.0))
+	if target.plates:
+		notes.append("Reactive plates: half damage")
+	if not game.line_of(target).is_empty():
+		notes.append("Its shield line shares the damage")
+	if f.charging and not ranged:
+		notes.append("Charge: a hit stuns it")
+	var on_hit := game.thorns(f, target, ranged, true)
+	if on_hit > 0.0:
+		notes.append("Spikes: %d%% comes back" % roundi(on_hit * 100.0))
+	var on_miss := game.thorns(f, target, ranged, false)
+	if on_miss > on_hit:
+		notes.append("Spikes: %d%% comes back if it misses" % roundi(on_miss * 100.0))
+	if ranged and f.splash > 0.0:
+		var near := game.in_blast(f, target.hex).size() - 1
+		if near > 0:
+			notes.append("Splash also hurts %d beside it" % near)
+	elif not ranged:
+		var others := game.swept(f, target, from).size()
 		if others > 0:
-			hex_label.text += ".  The sweep can hit %d more" % others
-	elif i != -1 and game.fighters[i].side != f.side and not "unarmed" in f.tags and game.in_range(f, game.fighters[i], f.hex, shooting):
-		hex_label.text = "In range, but a cliff is in the way."
+			notes.append("The sweep can hit %d more" % others)
+	return notes
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -403,6 +572,8 @@ func _unhandled_input(event: InputEvent) -> void:
 	var owned: bool = i != -1 and i < roster.size() and (not coop or roster[i]["owner"] == me)
 	if event.button_index == MOUSE_BUTTON_LEFT:
 		selected = {} if i == -1 else (roster + wave)[i]
+		_shopping = selected.is_empty()
+		_naming = false
 		if owned:
 			drag_index = i
 			drag_offset = units[i].position - mouse
@@ -485,7 +656,7 @@ func _can_move_camera() -> bool:
 # Slide the view while W, A, S or D is held, and turn it with Q and E. Goes by where the keys
 # are, not their letters, so that it works on every keyboard layout.
 func _pan_with_keys(delta: float) -> void:
-	if not _can_move_camera():
+	if not _can_move_camera() or NameEdit.is_typing(get_viewport()):
 		return
 	var way := Vector2(
 			int(Input.is_physical_key_pressed(KEY_D)) - int(Input.is_physical_key_pressed(KEY_A)),
@@ -662,6 +833,8 @@ func _spawn_unit(entry: Dictionary, side: int) -> void:
 func _show_fighter(fighter: Fighter) -> void:
 	var u := Unit.new()
 	u.setup(fighter)
+	if online != null:
+		TeamPaint.apply(u.figure, fighter.type_id, Unit.side_color(fighter.side))
 	_name_owner(u)
 	var hex := fighter.hex
 	if terrain.players > 2:
@@ -832,8 +1005,13 @@ func _choose(i: int) -> void:
 # Let go of whatever is selected, or just stop aiming. Returns false if there was nothing to let
 # go of. A dino that has started its activation stays selected, as it has to finish.
 func _unselect() -> bool:
+	var box := get_viewport().gui_get_focus_owner() as NameEdit
+	if box != null:
+		box.close(false)
+		return true
 	if phase == Phase.PREP and drag_index == -1 and not selected.is_empty():
 		selected = {}
+		_shopping = true
 		_update_ui()
 		return true
 	if phase != Phase.BATTLE:
@@ -926,7 +1104,7 @@ func _show_options() -> void:
 		if _aimed_for != [chosen, c.hex, c.shot, c.struck]:
 			_aimed_for = [chosen, c.hex, c.shot, c.struck]
 			shooting = _prefers_shooting(c)
-	_update_interact_button()
+	_update_slots()
 	if busy:
 		board.highlight([])
 		board.spotlight([])
@@ -1046,7 +1224,7 @@ func _show_aim(f: Fighter) -> void:
 
 
 func _show_reach(on: bool) -> void:
-	if phase != Phase.BATTLE or busy or chosen == -1 or aiming or not ability_button.visible:
+	if phase != Phase.BATTLE or busy or chosen == -1 or aiming or game.is_spent(game.fighters[chosen], game.fighters[chosen].action()):
 		return
 	_show_options()
 	var f := game.fighters[chosen]
@@ -1065,82 +1243,95 @@ func _on_ability_pressed() -> void:
 		_command({"type": f.action(), "unit": chosen})
 
 
-func _update_ability_button() -> void:
-	ability_button.visible = phase == Phase.BATTLE and not busy and chosen != -1 and game.fighters[chosen].action() != "" and not game.is_spent(game.fighters[chosen], game.fighters[chosen].action())
-	if not ability_button.visible:
+func _update_ability_button(f: Fighter) -> void:
+	if f == null or not Ability.TYPES.has(f.type_id):
+		_fill_slot(ability_button, "Ability", "None" if f != null else "", false)
 		return
-	var f := game.fighters[chosen]
-	ability_button.disabled = not game.can_use_ability(f)
+	var title: String = Ability.TYPES[f.type_id]["name"]
+	var tip := Ability.info(f.type_id, f.gear.has("implant"))
+	if f.action() == "":
+		_fill_slot(ability_button, title, ("Ready" if f.charging else "Used") if "charge" in f.tags else "Always on", false, tip)
+		return
+	var can := game.can_use_ability(f)
 	var note := ""
 	if f.rest > 0:
-		note = "Ready next turn" if f.rest == 1 else "Ready in %d turns" % f.rest
-	elif ability_button.disabled:
+		note = "Next turn" if f.rest == 1 else "In %d turns" % f.rest
+	elif game.is_spent(f, f.action()):
+		note = "Attack used"
+	elif not can:
 		match f.action():
 			"song":
 				note = "Nobody needs it"
 			"devour":
-				note = "Not hurt" if f.hp >= f.max_hp else "No body beside it"
+				note = "Not hurt" if f.hp >= f.max_hp else "No body near"
 			_:
 				note = "Nobody in reach"
 	else:
 		match f.action():
 			"bristle":
-				note = "Until it next acts"
+				note = "Until next go"
 			"devour":
 				note = "Heals %d flesh" % roundi(minf(f.value("devour"), f.max_hp - f.hp))
 			"song":
-				note = "Helps %d in reach" % game.singable(f, f.hex).size()
+				note = "Helps %d" % game.singable(f, f.hex).size()
 			_:
 				note = "Click to cancel" if aiming else "Pick a target"
-	ability_button.text = "%s\n%s" % [Ability.TYPES[f.type_id]["name"], note]
-	ability_button.tooltip_text = Ability.info(f.type_id, f.gear.has("implant"))
+	_fill_slot(ability_button, title, note, can, tip, aiming)
 
 
-# The button for working an objective, such as planting a charge.
-func _update_interact_button() -> void:
-	var text := ""
-	if mission != null and phase == Phase.BATTLE and not busy and chosen != -1 and not game.fighters[chosen].acted:
-		text = mission.interaction(game.fighters[chosen], game.fighters[chosen].hex)
-	interact_button.visible = text != ""
-	interact_button.text = text
-	_update_bomb_button()
-	_update_ability_button()
-	_update_attack_buttons()
-	# Side by side, from the right.
-	var right := 1002.0
-	for button: Button in [ability_button, bomb_button, ranged_button, melee_button]:
-		if button.visible:
-			right -= button.custom_minimum_size.x
-			button.position.x = right
-			right -= 8.0
-
-
-# A choice of attack, for dinos that have both.
-func _update_attack_buttons() -> void:
-	for ranged: bool in [false, true]:
-		var button := ranged_button if ranged else melee_button
-		button.visible = phase == Phase.BATTLE and not busy and chosen != -1 and game.fighters[chosen].shot_range > 0 \
-				and not (game.fighters[chosen].shot and game.fighters[chosen].struck)
-		if not button.visible:
-			continue
-		var f := game.fighters[chosen]
-		button.disabled = game.is_spent(f, "attack", ranged)
-		button.text = "%s\n%s" % ["Ranged" if ranged else "Melee", "Used" if button.disabled else "%d damage" % roundi(game.strength(f, f.hex, f.used, ranged))]
-		button.theme_type_variation = Rig.PRIMARY if ranged == shooting and not aiming and not button.disabled else &""
-		button.tooltip_text = "It can make one ranged and one melee attack each time it acts.\nRanged attacks are %d%% less likely to hit with an enemy right beside it." % Match.CROWDED
-
-
-func _update_bomb_button() -> void:
-	_kamikaze_asked = false
-	bomb_button.visible = phase == Phase.BATTLE and not busy and chosen != -1 and game.fighters[chosen].armed and not game.fighters[chosen].acted
-	if not bomb_button.visible:
+# Say what the dino picked can do now, in the slots of the toolbar.
+func _update_slots() -> void:
+	slots.visible = phase == Phase.BATTLE
+	if not slots.visible:
 		return
-	var f := game.fighters[chosen]
+	var f := _slot_fighter()
+	var job := mission.interaction(f, f.hex) if mission != null and f != null and not f.acted else ""
+	if job != "":
+		_fill_slot(interact_button, job, "Uses its attacks", true, "", true)
+	else:
+		_fill_slot(interact_button, "Objective", "None here" if f != null else "", false,
+				"" if mission == null else Objective.get_type(mission.objective)["how"])
+	_update_bomb_button(f)
+	_update_ability_button(f)
+	_update_attack_buttons(f)
+
+
+# The dino the slots are for: the one picked, or while something plays, this player's own that is
+# doing it.
+func _slot_fighter() -> Fighter:
+	if chosen != -1:
+		return game.fighters[chosen]
+	return game.fighters[_acting] if busy and _acting != -1 and _is_mine(game.fighters[_acting]) else null
+
+
+# `can` is whether it could be used, which nothing can while something is happening.
+func _fill_slot(slot: Button, title: String, note: String, can: bool, tip := "", lit := false) -> void:
+	slot.text = title if note == "" else "%s\n%s" % [title, note]
+	slot.disabled = not can or busy or chosen == -1
+	slot.theme_type_variation = Rig.SLOT_LIT if lit and not slot.disabled else Rig.SMALL
+	slot.tooltip_text = tip
+
+
+# Its two attacks. The one that clicking an enemy makes is lit.
+func _update_attack_buttons(f: Fighter) -> void:
+	for ranged: bool in [false, true]:
+		var has := f != null and not "unarmed" in f.tags and (f.shot_range > 0 or not ranged)
+		var used := has and game.is_spent(f, "attack", ranged)
+		_fill_slot(ranged_button if ranged else melee_button, "Ranged" if ranged else "Melee",
+				"" if f == null else "None" if not has else "Used" if used else "%d damage" % roundi(game.strength(f, f.hex, f.used, ranged)), has and not used,
+				"It can make one ranged and one melee attack each time it acts.\nRanged attacks are %d%% less likely to hit with an enemy right beside it." % Match.CROWDED,
+				ranged == shooting and not aiming)
+
+
+func _update_bomb_button(f: Fighter) -> void:
+	_kamikaze_asked = false
+	if f == null or not f.gear.has("bomb"):
+		_fill_slot(bomb_button, "Bomb", "None" if f != null else "", false)
+		return
 	var caught := game.in_blast(f, f.hex).size()
-	bomb_button.text = "%s\n%s" % ["Kamikaze" if game.is_kamikaze(f) else "Drop bomb",
-			"No enemy beside it" if caught == 0 else "%d damage to %d" % [roundi(f.bomb), caught]]
-	bomb_button.disabled = caught == 0
-	bomb_button.tooltip_text = Gear.bomb_info(f.gear["bomb"], f.tags)
+	_fill_slot(bomb_button, "Kamikaze" if game.is_kamikaze(f) else "Drop bomb",
+			"Used" if not f.armed else "Attack used" if f.acted else "No enemy beside it" if caught == 0 else "%d damage to %d" % [roundi(f.bomb), caught],
+			f.armed and not f.acted and caught > 0, Gear.bomb_info(f.gear["bomb"], f.tags))
 
 
 # Losing a dino to a stray click would be harsh, so a kamikaze takes two.
@@ -1161,6 +1352,9 @@ func _play(events: Array) -> void:
 	for event in events:
 		if _leaving:
 			return
+		if event.has("unit") and event["type"] != "arrived":
+			_acting = event["unit"]
+			_update_slots()
 		if event["type"] in ["moved", "attacked", "bombed", "bristled", "healed", "devoured", "pounced", "spat", "alert", "trampled", "shaken", "cowed", "burst"]:
 			var f := units[event["unit"]].fighter
 			if f.alive():
@@ -1537,7 +1731,7 @@ func _on_setup(message: Dictionary) -> bool:
 		return false
 	# Coming back after a dropped connection: keep the army chosen so far.
 	var same_map: bool = online != null and phase in [Phase.PREP, Phase.WAITING] and terrain.to_bytes() == message["terrain"]
-	if not same_map and not terrain.load_bytes(message["terrain"], names.size()):
+	if not same_map and not terrain.load_bytes(message["terrain"], names.size(), true):
 		return false
 	# Coming from the title. A returning guest keeps what is on the board.
 	if online == null:
@@ -1614,6 +1808,7 @@ func _begin_at(message: Dictionary) -> bool:
 	phase = Phase.BATTLE
 	_seq = message["seq"]
 	_was_mine = false
+	_acting = -1
 	_update_ui()
 	if mission != null:
 		mission_view.refresh(units)
@@ -1874,11 +2069,14 @@ func _process(delta: float) -> void:
 	_follow(delta)
 	time_left = maxf(time_left - delta, 0.0)
 	_update_stat_card()
+	_update_hit_card()
+	_fit_status()
 	if phase == Phase.BATTLE:
 		Sound.fight(mission.objective if mission != null else "")
 	elif phase == Phase.OVER:
 		Sound.music("title")
 	rail.visible = phase == Phase.BATTLE and not rail.plates.is_empty()
+	stage_label.visible = not rail.visible
 	rail.left = time_left
 	rail.limit = _time_limit if online != null else 0
 	if turn_plate.visible and (phase != Phase.BATTLE or busy):
@@ -1915,6 +2113,9 @@ func _clear_mission() -> void:
 	selected = {}
 	chosen = -1
 	inspected = -1
+	_acting = -1
+	_shopping = true
+	_naming = false
 	busy = false
 
 
@@ -1935,17 +2136,15 @@ func _update_ui() -> void:
 			sides[side] = Unit.SIDE_NAMES[side]
 		info_label.text = "%s vs %s" % player_names if player_names.size() == 2 else "Free for all" if sides.size() == teams.size() else " vs ".join(sides.values())
 		progress_label.text = "Gold %d" % gold if phase == Phase.PREP else ""
+	progress_label.visible = progress_label.text != ""
+	turn_label.visible = phase == Phase.BATTLE
 	turn_label.text = "Turn %d of %d" % [game.turn, Match.MAX_TURNS if mission == null else mission.turn_limit] if phase == Phase.BATTLE else ""
-	army_bar.visible = _buying()
+	stage_label.text = {Phase.PREP: "Choose your army" if _buying() else "Place your dinos", Phase.WAITING: "Waiting", Phase.OVER: "The battle is over"}.get(phase, "")
 	for id in army_buttons:
-		if army_bar.visible and army_buttons[id].icon == null:
+		if _buying() and army_buttons[id].icon == null:
 			army_buttons[id].icon = screen.portraits.texture(id)
 		army_buttons[id].disabled = phase != Phase.PREP or gold < Catalog.cost(id)
-	# Leave room for the attachments panel beside it.
-	hud.custom_minimum_size.x = 506.0 if _buying() else 700.0
-	# The rail goes above it.
-	hud.position.y = 70.0 if phase == Phase.BATTLE else 12.0
-	_update_interact_button()
+	_update_slots()
 	map_button.visible = online != null or phase == Phase.BATTLE
 	fight_button.disabled = phase == Phase.WAITING or phase == Phase.BATTLE and (busy or chosen == -1)
 	if online == null:
@@ -1965,41 +2164,37 @@ func _buying() -> bool:
 	return online != null and not coop and phase in [Phase.PREP, Phase.WAITING]
 
 
-# Show the selected dino's stats.
+# Show the stats of the dino picked, or being looked at.
 func _update_stat_card() -> void:
 	var u: Unit = null
 	if phase == Phase.BATTLE:
-		# The one being looked at comes first.
-		for i in [chosen, inspected]:
+		# While something plays, whoever is doing it. The one being looked at comes first.
+		for i: int in [_acting if busy else -1, chosen, inspected]:
 			if i != -1 and units[i].fighter.alive():
 				u = units[i]
-	elif phase == Phase.PREP:
+	elif phase == Phase.PREP and not (_buying() and _shopping):
 		for other in units:
 			if other.selected:
 				u = other
 	var whose := ""
 	if u != null:
 		whose = "%s's" % u.player if u.player != "" else "Enemy" if u.fighter.side != my_side else "Yours"
-	stat_card.show_unit(u, whose, _buying())
-	panel_hint.visible = u == null and not _buying()
-	# The dinos for sale take up the control panel, so sit above it, away from this player's side.
-	stat_card.position = Vector2(16, 610)
-	if _buying():
-		stat_card.position = Vector2(16.0 if my_seat == 1 and terrain.players == 2 else 1264.0 - stat_card.size.x, 588.0 - stat_card.size.y)
+	stat_card.show_unit(u, whose, 762.0 if phase == Phase.BATTLE else StatCard.BASE if _buying() else 1094.0,
+			"" if u == null or phase != Phase.PREP or not _buying() else "now" if _naming else "can")
+	keys_help.visible = u == null and not army_bar.visible
 
 
 func _update_gear_panel() -> void:
 	# Campaign dinos are fitted out in shops instead; the stat card lists what they wear.
-	gear_panel.visible = phase == Phase.PREP and online != null and not coop and not selected.is_empty()
+	gear_box.visible = phase == Phase.PREP and _buying() and not _shopping and not selected.is_empty()
+	army_bar.visible = _buying() and not gear_box.visible
 	if phase == Phase.BATTLE:
 		_mark_selected()
 		return
 	var entries := roster + wave
 	for i in units.size():
 		units[i].selected = phase == Phase.PREP and is_same(entries[i], selected)
-		if units[i].selected:
-			gear_title.text = "Attachments for %s" % units[i].fighter.display_name
-	if not gear_panel.visible:
+	if not gear_box.visible:
 		return
 	var gear: Dictionary = selected["gear"]
 	for item in gear_buttons:
@@ -2012,11 +2207,10 @@ func _update_gear_panel() -> void:
 			text += " " + Gear.NUMERALS[tier]
 		elif Gear.is_weapon(item):
 			text += " (vs %s)" % info["good_vs"]
-		if online != null and not coop:
-			if tier == Gear.max_tier(item):
-				text += " MAX"
-			else:
-				text += "%s  %dg" % ["  > " + Gear.NUMERALS[tier + 1] if tier > 0 else "", Gear.next_cost(gear, item)]
+		if tier == Gear.max_tier(item):
+			text += " MAX"
+		else:
+			text += "%s  %dg" % ["  > " + Gear.NUMERALS[tier + 1] if tier > 0 else "", Gear.next_cost(gear, item)]
 		var b: Button = gear_buttons[item]
 		b.text = text
 		b.disabled = not _can_fit(item)
@@ -2024,5 +2218,20 @@ func _update_gear_panel() -> void:
 			b.tooltip_text = Gear.bomb_info(mini(tier + 1, Gear.MAX_TIER), Catalog.tags(selected["id"]))
 		elif item == "implant":
 			b.tooltip_text = Ability.gain(selected["id"])
-		b.visible = (online != null and not coop) or tier > 0
 		b.modulate = Color(0.5, 1.0, 1.0) if tier > 0 else Color.WHITE
+
+
+# Put a box for a new name on the card of a dino in an online army, or take it away.
+func _rename(on: bool) -> void:
+	_naming = on
+
+
+func _on_renamed(text: String) -> void:
+	_naming = false
+	if selected.is_empty() or phase != Phase.PREP:
+		return
+	if text != "" and Fighter.clean_name(text) == Catalog.get_type(selected["id"])["name"]:
+		text = ""
+	Fighter.rename(selected, text)
+	_sync_units()
+	_update_ui()

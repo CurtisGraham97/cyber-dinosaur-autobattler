@@ -57,7 +57,7 @@ func _draw() -> void:
 		if i > 0:
 			draw_style_box(RigPlate.make(Rig.PLATE, Rig.DARK, Rig.INK, 9, Vector2.ZERO), place)
 			draw_rect(Rect2(place.position + Vector2(3, place.size.y - 7), Vector2(place.size.x - 13, 4)), color)
-			if i == 1:
+			if i == 1 and place.size.x > 130.0:
 				room -= 38.0
 				_write("next", place, place.size.x - 46.0, 36.0, 15, Rig.SOFT)
 			_write(plate["name"], place, 13.0, room, 20, color)

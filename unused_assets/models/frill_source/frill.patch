@@ -1,0 +1,101 @@
+--- a/scripts/gear_rig.gd
++++ b/scripts/gear_rig.gd
+@@ -7,6 +7,10 @@
+ const MODEL := "res://assets/models/gear/%s/%s_%d.glb"
+ const TECH_MODEL := "res://assets/models/gear/tech/%s.glb"
+ const BONE := "mount_weapon"
++# Dinos whose implant also plates part of the body, and the bone that part moves with. The
++# model is in the dino's own metres, where it sits at rest.
++const PLATED := {"trike": "head"}
++const PLATING := "res://assets/models/%s/%s_implant.glb"
+ # How square the armour's arch is, as in build_gear.py.
+ const SQUARE := 2.4
+ 
+@@ -71,6 +75,9 @@
+ 	holder.transform = rest.affine_inverse() * Transform3D(Basis.IDENTITY, rest.origin)
+ 	follower.add_child(holder)
+ 
++	if gear.has("implant") and PLATED.has(id):
++		_fit_plating(model, skeleton, id)
++
+ 	var body: Dictionary = SEAT.merged(BODIES[id], true)
+ 	var top := 0.0
+ 	for item in gear:
+@@ -97,6 +104,28 @@
+ 	return top
+ 
+ 
++# Plates over a part of the body, such as the trike's frill, that move with its bone.
++static func _fit_plating(model: Node3D, skeleton: Skeleton3D, id: String) -> void:
++	var bone := skeleton.find_bone(PLATED[id])
++	if bone == -1 or not ResourceLoader.exists(PLATING % [id, id]):
++		return
++	var follower := BoneAttachment3D.new()
++	follower.name = "Plating"
++	skeleton.add_child(follower)
++	follower.bone_name = PLATED[id]
++	var rest := skeleton.get_bone_global_rest(bone)
++	follower.transform = rest
++	var node: Node3D = skeleton
++	while node != model:
++		rest = node.transform * rest
++		node = node.get_parent()
++	var scene: Node3D = load(PLATING % [id, id]).instantiate()
++	# Back to where the model itself starts.
++	scene.transform = rest.affine_inverse()
++	follower.add_child(scene)
++	_mark(scene)
++
++
+ # Dinos of a kind share these materials, so this only has work to do the first time.
+ static func _mark(scene: Node3D) -> void:
+ 	for part: MeshInstance3D in scene.find_children("*", "MeshInstance3D", true, false):
+--- a/tests/test_gear.gd
++++ b/tests/test_gear.gd
+@@ -13,6 +13,7 @@
+ 	_test_stages()
+ 	for id in Catalog.TYPES:
+ 		_test_dino(id)
++	_test_plating()
+ 	_test_missing()
+ 	_test_portraits()
+ 	print("ALL PASSED" if _failures == 0 else "%d FAILED" % _failures)
+@@ -79,8 +80,8 @@
+ 			var top := GearRig.attach(model, id, gear)
+ 			_expect(top > 0.0, what + " has its weapon above the ground")
+ 			var followers := model.find_children("*", "BoneAttachment3D", true, false)
+-			_expect(followers.size() == 1, what + " has one mount")
+-			if followers.size() == 1:
++			_expect(followers.size() == (2 if GearRig.PLATED.has(id) else 1), what + " has one mount, and one for any plating")
++			if not followers.is_empty():
+ 				_check_worn(model, followers[0], gear, what)
+ 			model.free()
+ 	# The same through the game's own path.
+@@ -124,6 +125,27 @@
+ 	_expect(total.basis.is_equal_approx(Basis.IDENTITY), what + " faces forward")
+ 
+ 
++# The trike's implant plates its frill at every stage, following its head, and nothing else does.
++func _test_plating() -> void:
++	for id in GearRig.BODIES:
++		for stage in Figure.STAGES.size():
++			for fitted in [false, true]:
++				var what := "%s, stage %d, %s implant" % [id, stage, "with" if fitted else "without"]
++				var model: Node3D = load(Figure.MODEL % [id, Figure.STAGES[stage][1] % id]).instantiate()
++				GearRig.attach(model, id, {"implant": 1} if fitted else {"laser": 1})
++				var plating: BoneAttachment3D = model.find_child("Plating", true, false)
++				_expect((plating != null) == (fitted and GearRig.PLATED.has(id)), what + " is plated only if it should be")
++				if plating != null:
++					_expect(plating.bone_name == GearRig.PLATED[id], what + " has plates that follow the right bone")
++					var place := Transform3D.IDENTITY
++					var node: Node3D = plating.get_child(0)
++					while node != model:
++						place = node.transform * place
++						node = node.get_parent()
++					_expect(place.is_equal_approx(Transform3D.IDENTITY), what + " has plates where they were made to go")
++				model.free()
++
++
+ # Things without a mount or a model are left alone.
+ func _test_missing() -> void:
+ 	var bare := Node3D.new()

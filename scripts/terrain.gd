@@ -25,6 +25,10 @@ const START := Vector2i(1, MIDDLE.y)
 const PLAYER_COLS := Vector2i(0, 8)
 const ENEMY_COLS := Vector2i(COLS - 9, COLS - 1)
 
+# A skirmish between two is on a smaller map: how many columns and rows it can cover. It has to be
+# odd too. Everything is made by the same rules, but closer together.
+const DUEL := 25
+
 # Metres above the target that give one extra hex of range.
 const HEIGHT_PER_RANGE := 5
 # The biggest step up or down that can be walked, in metres. Anything more is a cliff.
@@ -65,10 +69,10 @@ const NOTHING := 255
 # the armies start and the map ends. Distances are in widths of a hex. The middle row has to be
 # odd, for `mirror`, and the rows have to reach as far as the edge.
 const RINGS := {
-	3: {"size": 35, "seat": 11.0, "edge": 14.6},
-	4: {"size": 39, "seat": 12.5, "edge": 16.4},
-	5: {"size": 43, "seat": 14.0, "edge": 18.1},
-	6: {"size": 47, "seat": 15.0, "edge": 19.2},
+	3: {"size": 31, "seat": 10.0, "edge": 13.0},
+	4: {"size": 35, "seat": 11.3, "edge": 14.7},
+	5: {"size": 39, "seat": 12.7, "edge": 16.3},
+	6: {"size": 43, "seat": 13.6, "edge": 17.3},
 }
 const ZONE := 3.7  # How far from the middle of its starting place an army can deploy.
 const MIN_ROOM := 34  # Open hexes in each of those.
@@ -85,6 +89,8 @@ static var _all := {}
 var map_seed := 0
 # How many starting places it has.
 var players := 2
+# How many columns and rows it can cover.
+var size := COLS
 # Where each side may deploy, as sets of hexes, when it isn't at the ends of the map. A Mission
 # sets this.
 var zones := []
@@ -99,45 +105,50 @@ var cut_off := {}
 var lanes := {}
 
 
-# How many columns and rows a map can cover.
-static func size_for(p_players: int) -> int:
-	return COLS if p_players == 2 else RINGS[p_players]["size"]
+# How many columns and rows a map can cover. Only two players have different maps for a campaign
+# and a skirmish.
+static func size_for(p_players: int, skirmish := false) -> int:
+	return RINGS[p_players]["size"] if p_players != 2 else DUEL if skirmish else COLS
 
 
 # Every hex a map could have, always in the same order. The ones it does have are in `cells`.
-static func hexes(p_players := 2) -> Array[Vector2i]:
-	var size := size_for(p_players)
-	if not _all.has(size):
+static func hexes(p_size := COLS) -> Array[Vector2i]:
+	if not _all.has(p_size):
 		var all: Array[Vector2i] = []
-		for x in size:
-			for y in size:
+		for x in p_size:
+			for y in p_size:
 				# Every other row is one shorter, or it would have no mirror image.
-				if mirror(Vector2i(x, y), size).x < size:
+				if mirror(Vector2i(x, y), p_size).x in range(p_size):
 					all.append(Vector2i(x, y))
-		_all[size] = all
-	return _all[size]
+		_all[p_size] = all
+	return _all[p_size]
 
 
 # The same place on the other side of the map.
-static func mirror(hex: Vector2i, size := COLS) -> Vector2i:
-	return Vector2i(size - (1 if (hex.y & 1) == (size / 2 & 1) else 0) - hex.x, hex.y)
+static func mirror(hex: Vector2i, p_size := COLS) -> Vector2i:
+	# Odd rows are half a hex further right, so the others line up differently with the middle one.
+	var middle_row := p_size / 2
+	var shift := 0 if (hex.y & 1) == (middle_row & 1) else 1 if middle_row & 1 else -1
+	return Vector2i(p_size - 1 + shift - hex.x, hex.y)
 
 
 # The hex in the middle.
 func middle() -> Vector2i:
-	return Vector2i.ONE * (size_for(players) / 2)
+	return Vector2i.ONE * (size / 2)
 
 
 # Where the middle of each starting place is, numbered in order round the map.
 func home(seat: int) -> Vector2i:
 	if players == 2:
-		return [START, mirror(START)][seat]
+		var start := Vector2i(START.x, size / 2)
+		return [start, mirror(start, size)][seat]
 	return Hex.from_point(Hex.center(middle()) + _seat(seat) * Hex.WIDTH)
 
 
 # Where to put the first dino of an army.
 func muster(seat: int) -> Vector2i:
-	return home(seat) if players > 2 else [Vector2i(5, MIDDLE.y), Vector2i(21, MIDDLE.y)][seat]
+	var column := size * 5 / COLS
+	return home(seat) if players > 2 else Vector2i([column, size - 1 - column][seat], size / 2)
 
 
 # Whether an army that starts in a place may deploy on a hex, if it is any good to stand on.
@@ -145,8 +156,8 @@ func in_zone(hex: Vector2i, seat: int) -> bool:
 	if not zones.is_empty():
 		return zones[seat].has(hex)
 	if players == 2:
-		var cols: Vector2i = [PLAYER_COLS, ENEMY_COLS][seat]
-		return hex.x >= cols.x and hex.x <= cols.y
+		# A third of the map each: PLAYER_COLS and ENEMY_COLS on a map of the usual size.
+		return hex.x < size / 3 if seat == 0 else hex.x >= size - size / 3
 	return _from_middle(hex).distance_to(_seat(seat)) <= ZONE
 
 
@@ -175,9 +186,10 @@ func images(hex: Vector2i) -> Array:
 
 
 # Make a new map, with a starting place for each player.
-func generate(p_seed: int, p_players := 2) -> void:
+func generate(p_seed: int, p_players := 2, skirmish := false) -> void:
 	map_seed = p_seed
 	players = p_players
+	size = size_for(players, skirmish)
 	zones = []
 	for attempt in MAX_ATTEMPTS:
 		if players == 2:
@@ -198,25 +210,28 @@ func generate(p_seed: int, p_players := 2) -> void:
 # The whole map as one byte of type and one of height for everywhere there could be a hex.
 func to_bytes() -> PackedByteArray:
 	var bytes := PackedByteArray()
-	for hex in hexes(players):
+	for hex in hexes(size):
 		bytes.append(cells.get(hex, NOTHING))
 		bytes.append(heights.get(hex, 0))
 	return bytes
 
 
 # Returns false, changing nothing, if the bytes aren't a valid map for that many players.
-func load_bytes(bytes: PackedByteArray, p_players := 2) -> bool:
-	var all := hexes(p_players)
+func load_bytes(bytes: PackedByteArray, p_players := 2, skirmish := false) -> bool:
+	var p_size := size_for(p_players, skirmish)
+	var all := hexes(p_size)
 	if bytes.size() != all.size() * 2:
 		return false
 	for i in range(0, bytes.size(), 2):
 		if (bytes[i] > TREES and bytes[i] != NOTHING) or bytes[i + 1] > MAX_HEIGHT:
 			return false
-	var before := players
+	var before := [players, size]
 	players = p_players
+	size = p_size
 	for hex: Vector2i in range(players).map(home) + [middle()]:
 		if bytes[all.find(hex) * 2] == NOTHING:
-			players = before
+			players = before[0]
+			size = before[1]
 			return false
 	zones = []
 	cells.clear()
@@ -312,7 +327,7 @@ func _build(p_seed: int) -> void:
 	var kind := {}
 	var height := {}
 	lanes.clear()
-	for hex in hexes():
+	for hex in hexes(size):
 		var place := _place(hex)
 		if place.x > 0.0 or not outline.has(hex):
 			continue
@@ -347,7 +362,7 @@ func _build(p_seed: int) -> void:
 	for hex: Vector2i in kind.keys():
 		for list in [kind, height, lanes]:
 			if list.has(hex):
-				list[mirror(hex)] = list[hex]
+				list[mirror(hex, size)] = list[hex]
 	_set_ground(kind, height, noise)
 	_find_cut_off()
 
@@ -374,7 +389,7 @@ func _outline(p_seed: int, noise: FastNoiseLite, lines: Array) -> Dictionary:
 		bays.append([Vector2(-along, _edge(edges[side], along) * (side * 2 - 1)), rng.randf_range(BAY_SIZE.x, BAY_SIZE.y)])
 
 	var out := {}
-	for hex in hexes():
+	for hex in hexes(size):
 		var place := _place(hex)
 		if place.x > 0.0:
 			continue
@@ -386,8 +401,8 @@ func _outline(p_seed: int, noise: FastNoiseLite, lines: Array) -> Dictionary:
 		var edge := _edge(edges[side], along) + noise.get_noise_2d(along * 1.5, 300.0 + side * 50.0) * EDGE_BEND * 2.0
 		if kept or (absf(place.y) <= edge and not bays.any(func(bay: Array) -> bool: return place.distance_to(bay[0]) < bay[1])):
 			out[hex] = true
-			out[mirror(hex)] = true
-	return _tidied(out, MIDDLE)
+			out[mirror(hex, size)] = true
+	return _tidied(out, middle())
 
 
 # An outline without hexes that stick out alone, or any that have come loose from the middle.
@@ -416,9 +431,10 @@ static func _edge(rows: Array, along: float) -> float:
 	return rows[-1]
 
 
-# Where a hex is: x along the map and y across it, from the middle.
-static func _place(hex: Vector2i) -> Vector2:
-	return Vector2((Hex.center(hex).x - Hex.center(MIDDLE).x) / Hex.WIDTH, hex.y - MIDDLE.y)
+# Where a hex is: x along the map and y across it, from the middle. On a smaller map this is where
+# it would be on one of the usual size, so that the whole plan shrinks with it.
+func _place(hex: Vector2i) -> Vector2:
+	return Vector2((Hex.center(hex).x - Hex.center(middle()).x) / Hex.WIDTH, hex.y - middle().y) * (float(COLS) / size)
 
 
 # A clump of trees, a pool or a rock to hide behind.
@@ -437,7 +453,7 @@ func _add_cover(at: Vector2i, kind: Dictionary, rng: RandomNumberGenerator) -> v
 func _set_ground(kind: Dictionary, height: Dictionary, noise: FastNoiseLite) -> void:
 	cells.clear()
 	heights.clear()
-	for hex in hexes(players):
+	for hex in hexes(size):
 		if not kind.has(hex):
 			continue
 		cells[hex] = ROCK if kind[hex] == CLIFF else kind[hex]
@@ -515,7 +531,7 @@ func _build_ring(p_seed: int) -> void:
 		bays.append([(lines[k % lines.size()] as Vector2) * rng.randf_range(edge, edge + 2.0), rng.randf_range(BAY_SIZE.x, BAY_SIZE.y)])
 
 	var out := {}
-	for hex in hexes(players):
+	for hex in hexes(size):
 		if _is_first(hex) and _in_ring(_from_middle(hex), edge, bays, noise):
 			for twin: Vector2i in images(hex) if players != 5 else [hex]:
 				out[twin] = true
@@ -657,12 +673,12 @@ func _find_cut_off() -> void:
 # Every lane has to be open to the biggest dinos with dry feet, and nowhere may be closed off
 # to them except forests and cliff tops. Both halves of the zones need room to deploy.
 func _is_playable() -> bool:
-	if not cells.has(START) or cells[START] in [TREES, WATER]:
+	if not cells.has(home(0)) or cells[home(0)] in [TREES, WATER]:
 		return false
 	var seats := [0, 0]
 	for hex: Vector2i in cells:
-		if hex.x >= PLAYER_COLS.x and hex.x <= PLAYER_COLS.y and is_open(hex):
-			seats[int(hex.y >= MIDDLE.y)] += 1
+		if in_zone(hex, 0) and is_open(hex):
+			seats[int(hex.y >= middle().y)] += 1
 	if seats.min() < MIN_SEATS:
 		return false
 	var reached := _walk([])
@@ -672,6 +688,6 @@ func _is_playable() -> bool:
 	for lane in 3:
 		var dry := _walk([], func(hex: Vector2i) -> bool:
 			return cells[hex] != WATER and (lanes.get(hex, -1) == lane or absf(_place(hex).x) > WALL_END))
-		if not dry.has(mirror(START)):
+		if not dry.has(home(1)):
 			return false
 	return true

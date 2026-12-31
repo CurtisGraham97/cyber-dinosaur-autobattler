@@ -97,7 +97,7 @@ func _test_texts() -> void:
 	_expect(Tech.TYPES.size() == 24 and not Tech.TYPES.has("targeting") and not Tech.TYPES.has("camouflage"), "18 are new and two are gone")
 	_expect(not Tech.suits("overwatch", {"id": "raptor", "gear": {}}) and Tech.suits("overwatch", {"id": "raptor", "gear": {"laser": 1}}) and Tech.suits("overwatch", {"id": "dilo", "gear": {}}), "shooters have to be able to shoot")
 	_expect(Catalog.group("trike") == "plated" and Tech.suits("roar", {"id": "trike", "gear": {}}), "a trike is plated")
-	_expect(Catalog.class_line("ptera").begins_with("Flying") and Catalog.class_line("trike").begins_with("Plated") and Catalog.class_line("dilo") == "", "classes are named")
+	_expect(Catalog.class_line("ptera").begins_with("Flying skirmisher") and Catalog.class_line("trike").begins_with("Plated") and Catalog.class_line("dilo").begins_with("Skirmisher") and Catalog.class_line("pachy") == "", "classes are named")
 
 
 func _test_stats() -> void:

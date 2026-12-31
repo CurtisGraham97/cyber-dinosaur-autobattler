@@ -2,7 +2,7 @@ extends SceneTree
 # Plays the real game scene from the title through fights of every kind, shops and the end of
 # a run, with animations skipped. Give a folder to save screenshots of it (not headless):
 #
-#   godot --path . --script tests/test_screens.gd -- <folder>
+#   godot --audio-driver Dummy --path . --script tests/test_screens.gd -- <folder>
 
 var failures := 0
 var battle: Battle
@@ -252,7 +252,7 @@ func _test_online() -> void:
 	# Stay off the network.
 	session.set_process(false)
 	var land := Terrain.new()
-	land.generate(4)
+	land.generate(4, 2, true)
 	var setup := {"type": "setup", "names": ["A", "B"], "teams": [0, 1], "you": 0, "terrain": land.to_bytes(), "budget": 400, "seconds": 60}
 	_expect(battle._on_setup(setup) and battle.phase == Battle.Phase.PREP and not battle.screen.visible, "online opens for choosing")
 	battle._buy_dino("trex")
@@ -260,7 +260,7 @@ func _test_online() -> void:
 	_expect(battle.gold == 400 - Catalog.cost("trex") - Gear.spent("laser", 1) and battle.roster.size() == 1, "online armies are bought with the budget")
 	_expect(battle._on_setup(setup) and battle.roster.size() == 1, "reconnecting keeps the army")
 	var game := Match.new(land, 1)
-	var theirs := {"id": "raptor", "hex": land.cells.keys().filter(func(hex: Vector2i) -> bool: return hex.x == 20 and land.is_open(hex))[0], "gear": {}}
+	var theirs := {"id": "raptor", "hex": land.cells.keys().filter(func(hex: Vector2i) -> bool: return land.in_zone(hex, 1) and land.is_open(hex))[0], "gear": {}}
 	game.add(Fighter.new(battle.roster[0], 0))
 	game.add(Fighter.new(theirs, 1))
 	game.start()
@@ -295,7 +295,7 @@ func _bombs() -> void:
 	var old := battle.screen.run
 	battle.screen.run = run
 	battle._start_mission(run)
-	_expect(not battle.bomb_button.visible, "no bomb button while deploying")
+	_expect(not battle.slots.visible, "nothing to use while deploying")
 	battle._on_fight_pressed()
 	await _settle()
 	var game := battle.mission
@@ -312,7 +312,7 @@ func _bombs() -> void:
 		f.hex = game.terrain.heights.keys().filter(func(hex: Vector2i) -> bool: return game.in_blast(f, hex).is_empty())[0]
 		battle.chosen = i
 		battle._show_options()
-		_expect(battle.bomb_button.visible and battle.bomb_button.disabled, "a bomb needs an enemy beside it")
+		_expect(battle.bomb_button.is_visible_in_tree() and battle.bomb_button.disabled, "a bomb needs an enemy beside it")
 		f.hex = foe.hex + Vector2i(1, 0)
 		battle._show_options()
 		_expect(not battle.bomb_button.disabled, "a bomb can go off beside an enemy")

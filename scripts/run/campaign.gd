@@ -119,7 +119,7 @@ var gold: int:
 	set(value):
 		purses[me] = value
 var lives := START_LIVES
-# Owned dinos as {id, hex, gear, wounded, owner}.
+# Owned dinos as {id, hex, gear, wounded, owner}, and "name" for those that have been given one.
 var roster: Array[Dictionary] = []
 var tech: Array[String] = []
 # Upgrades on offer from a beaten boss, until one is taken.
@@ -338,7 +338,7 @@ func finish_fight(victory: bool, fallen: Array, wrecks := 0) -> Dictionary:
 	var kept: Array[Dictionary] = []
 	for i in roster.size():
 		var dino := roster[i]
-		var dino_name: String = Catalog.get_type(dino["id"])["name"]
+		var dino_name := Fighter.name_of(dino)
 		if i in fallen and (dino["wounded"] or "blood_money" in tech):
 			result["dead"].append([dino_name, dino["owner"]])
 			continue
@@ -515,10 +515,13 @@ func _fit_wave(wave: Array[Dictionary], budget: float, favoured: String, rng: Ra
 #   {"type": "buy" | "sell" | "heal", "index": int}, {"type": "fit", "index": int, "item": String},
 #   {"type": "special", "index": int}, {"type": "tech", "id": String} or {"type": "reroll"}
 # or at a scene, once: {"type": "choose", "option": int}
+# or anywhere: {"type": "rename", "index": int, "name": String}
 # For their dinos "index" counts only their own, so the other player's dealings can't shift it.
 # It may come from another computer, so nothing about it is taken on trust. Returns whether
 # it was done.
 func act(player: int, action: Dictionary) -> bool:
+	if action.get("type") is String and action["type"] == "rename":
+		return rename(action.get("index"), action.get("name"), player)
 	if state != AT or not stop().has("shops"):
 		return false
 	var before := me
@@ -591,6 +594,16 @@ func _act(action: Dictionary) -> bool:
 	return true
 
 
+# Name one of a player's dinos; `index` counts only their own. An empty name takes it away again.
+# It may come from another computer. Returns whether it was done.
+func rename(index: Variant, text: Variant, player := me) -> bool:
+	if not index is int or not text is String or index < 0 or index >= army(player).size():
+		return false
+	Fighter.rename(roster[army(player)[index]], text)
+	save()
+	return true
+
+
 # What the current shop holds for `me`.
 func shop() -> Dictionary:
 	return stop()["shops"][me]
@@ -649,7 +662,7 @@ func _choose(action: Dictionary) -> bool:
 # Carry out the effects of a choice. Returns what happened.
 func _take_effects(effects: Dictionary, rng: RandomNumberGenerator) -> Array:
 	var lines := []
-	var name_of := func(i: int) -> String: return Catalog.get_type(roster[i]["id"])["name"]
+	var name_of := func(i: int) -> String: return Fighter.name_of(roster[i])
 	for key in effects:
 		var n: Variant = effects[key]
 		match key:
@@ -717,7 +730,7 @@ func _give_gear(rng: RandomNumberGenerator) -> String:
 		return "Nobody has room for more gear."
 	var pick: Array = fits[rng.randi() % fits.size()]
 	Gear.fit(roster[pick[0]]["gear"], pick[1])
-	return "%s gets %s." % [Catalog.get_type(roster[pick[0]]["id"])["name"], Gear.title(pick[1], roster[pick[0]]["gear"][pick[1]], roster[pick[0]]["id"])]
+	return "%s gets %s." % [Fighter.name_of(roster[pick[0]]), Gear.title(pick[1], roster[pick[0]]["gear"][pick[1]], roster[pick[0]]["id"])]
 
 
 # Dinos of `me` with anything fitted.
@@ -886,9 +899,15 @@ func _has_stop(c: int, r: int, k: int) -> bool:
 
 
 func _is_dino(dino: Variant) -> bool:
-	return dino is Dictionary and dino.size() == 5 and dino.has_all(["id", "hex", "gear", "wounded", "owner"]) \
+	return dino is Dictionary and dino.size() == 5 + int(dino.has("name")) and dino.has_all(["id", "hex", "gear", "wounded", "owner"]) \
 			and dino["id"] is String and Catalog.TYPES.has(dino["id"]) and dino["hex"] is Vector2i and Gear.is_valid(dino["gear"]) \
-			and dino["wounded"] is bool and dino["owner"] is int and dino["owner"] >= 0 and dino["owner"] < players
+			and dino["wounded"] is bool and dino["owner"] is int and dino["owner"] >= 0 and dino["owner"] < players \
+			and (not dino.has("name") or _is_name(dino["name"]))
+
+
+# Whether it is a name just as Fighter.clean_name leaves one. Those of all kinds of dino are too.
+static func _is_name(text: Variant) -> bool:
+	return text is String and text != "" and Fighter.clean_name(text) == text
 
 
 func _is_shop(held: Variant) -> bool:
@@ -910,7 +929,7 @@ func _is_shop(held: Variant) -> bool:
 # Whether a result from another computer has everything the result screen shows.
 static func is_result(result: Dictionary) -> bool:
 	var fallen := func(list: Variant) -> bool: return list is Array and list.size() <= 24 and list.all(func(one: Variant) -> bool:
-		return one is Array and one.size() == 2 and one[0] is String and one[1] is int)
+		return one is Array and one.size() == 2 and _is_name(one[0]) and one[1] is int)
 	return result.get("victory") is bool and result.get("boss") is bool and result.get("gold") is int and result.get("salvage") is int and result.get("continent") is String \
 			and fallen.call(result.get("wounded")) and fallen.call(result.get("dead")) \
 			and result.get("hatched") is Array and result["hatched"].size() <= MAX_PLAYERS and result["hatched"].all(func(one: Variant) -> bool:

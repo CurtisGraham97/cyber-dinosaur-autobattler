@@ -15,6 +15,7 @@ func _initialize() -> void:
 		_test_biomes()
 		for p_seed in (int(args[0]) if not args.is_empty() else 150):
 			_test_map(p_seed)
+			_test_duel(p_seed)
 	for players in range(3, 7) if only == 0 else range(only, only + 1) if only > 2 else []:
 		for p_seed in (int(args[0]) if not args.is_empty() else 40):
 			_test_ring(p_seed, players)
@@ -69,9 +70,8 @@ func _test_biomes() -> void:
 		_expect("rees" in Biome.ground_name(biome, Terrain.TREES) and "ater" in Biome.ground_name(biome, Terrain.WATER), "%s says where the rules of trees and water apply" % biome)
 	for world in WorldAtlas.WORLDS:
 		var used := WorldAtlas.WORLDS[world]["continents"].map(func(land: Dictionary) -> String: return land.get("biome", Biome.DEFAULT)) as Array
-		_expect(used[0] == Biome.DEFAULT, "%s starts in the meadow" % world)
-		for biome in Biome.TYPES:
-			_expect(biome == Biome.DEFAULT or used.count(biome) == 1, "%s has one %s" % [world, biome])
+		_expect(used == [Biome.DEFAULT, "desert", "frozen", "jungle", "volcano", "mushroom", "scrap"], "%s has the biomes in order: %s" % [world, used])
+		_expect(Biome.TYPES.keys().all(func(biome: String) -> bool: return biome in used), "and all of them")
 
 
 func _test_map(p_seed: int) -> void:
@@ -119,6 +119,28 @@ func _test_map(p_seed: int) -> void:
 			_expect(game.sites.map(func(site: Vector2i) -> int: return land.lanes.get(site, -1)) == [0, 1, 2], "an uplink in each lane" + name)
 
 
+# A skirmish for two is on a smaller map that is just as fair and open.
+func _test_duel(p_seed: int) -> void:
+	var land := Terrain.new()
+	land.generate(p_seed, 2, true)
+	var name := " on small map %d" % p_seed
+	_expect(land.cells.keys().all(func(hex: Vector2i) -> bool: return hex.x >= 0 and hex.x < Terrain.DUEL and hex.y >= 0 and hex.y < Terrain.DUEL), "it is smaller" + name)
+	_expect(land.cells.keys().all(func(hex: Vector2i) -> bool:
+		var other := Terrain.mirror(hex, Terrain.DUEL)
+		return land.cells[hex] == land.cells.get(other) and land.heights[hex] == land.heights.get(other)), "both sides are the same" + name)
+	_expect(land.home(1) == Terrain.mirror(land.home(0), Terrain.DUEL) and land.cut_off.size() > 0, "with a start at each end and cliffs" + name)
+	for seat in 2:
+		var seats := land.cells.keys().filter(func(hex: Vector2i) -> bool: return land.in_zone(hex, seat) and land.is_open(hex))
+		_expect(seats.size() >= Match.army_limit(2) and land.in_zone(land.muster(seat), seat), "room for army %d: %d%s" % [seat, seats.size(), name])
+	for lane in 3:
+		var crossed := _reach(land, land.home(0), func(hex: Vector2i) -> bool:
+			return land.lanes.get(hex, lane) == lane and (land.lanes.has(hex) or absf(land._place(hex).x) > Terrain.WALL_END))
+		_expect(crossed.has(land.home(1)), "lane %d is open%s" % [lane, name])
+	var again := Terrain.new()
+	_expect(again.load_bytes(land.to_bytes(), 2, true) and again.cells == land.cells and again.heights == land.heights and again.cut_off == land.cut_off and again.middle() == land.middle(), "it can be sent" + name)
+	_expect(not Terrain.new().load_bytes(land.to_bytes()), "but not for a campaign" + name)
+
+
 # A map for more than two: the same from every player's place, with room for all of them and ways
 # between them.
 func _test_ring(p_seed: int, players: int) -> void:
@@ -155,7 +177,7 @@ func _test_ring(p_seed: int, players: int) -> void:
 
 # Between the corners where the armies start.
 func _is_middle(hex: Vector2i) -> bool:
-	return absf(Terrain._place(hex).x) <= Terrain.WALL_END
+	return absf(Terrain.new()._place(hex).x) <= Terrain.WALL_END
 
 
 func _reach(land: Terrain, from: Vector2i, allowed: Callable) -> Dictionary:

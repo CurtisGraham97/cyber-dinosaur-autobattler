@@ -86,9 +86,9 @@ func _draw() -> void:
 
 
 func _draw_label(y: float, text: String, size: int, color: Color) -> void:
-	var at := Vector2(-60, y)
-	draw_string_outline(Rig.head(), at, text, HORIZONTAL_ALIGNMENT_CENTER, 120, size, 5, Color(Rig.INK, 0.9 * color.a))
-	draw_string(Rig.head(), at, text, HORIZONTAL_ALIGNMENT_CENTER, 120, size, color)
+	var at := Vector2(-120, y)
+	draw_string_outline(Rig.head(), at, text, HORIZONTAL_ALIGNMENT_CENTER, 240, size, 5, Color(Rig.INK, 0.9 * color.a))
+	draw_string(Rig.head(), at, text, HORIZONTAL_ALIGNMENT_CENTER, 240, size, color)
 
 
 func _draw_bar(y: float, amount: float, full: float, color: Color) -> void:

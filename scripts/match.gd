@@ -37,7 +37,10 @@ const CHARGE_MOVE := 2  # Extra hexes a charging dino can move.
 const MIN_CHANCE := 5
 const MAX_CHANCE := 95
 const DISTANCE_PENALTY := 5  # Per hex beyond the first.
-const HEIGHT_BONUS := 5  # Per full 5 m above the target.
+# What standing above the target adds: this much from HIGH_GROUND metres up, which is within what
+# a dino can climb in a step, and as much again for every full 5 m.
+const HEIGHT_BONUS := 5
+const HIGH_GROUND := 2
 const TREE_COVER := 20
 const CROWDED := 50  # Off a ranged attack with an enemy right next to the shooter.
 # While a dino bristles, against melee attacks only: how much harder it is to hit, the share of
@@ -529,7 +532,7 @@ func load_state(state: Dictionary) -> bool:
 	return true
 
 
-# Why a list of {id, hex, gear} isn't an army that may be fielded from one of the map's starting
+# Why a list of {id, hex, gear}, perhaps with a name, isn't an army that may be fielded from one of the map's starting
 # places, or "" if it is.
 static func check_army(entries: Variant, seat: int, p_terrain: Terrain, budget: int) -> String:
 	var most := army_limit(p_terrain.players)
@@ -539,7 +542,8 @@ static func check_army(entries: Variant, seat: int, p_terrain: Terrain, budget: 
 	var cost := 0
 	for entry in entries:
 		# Nothing extra is allowed: a "power" entry would multiply a dino's stats.
-		if not entry is Dictionary or entry.size() != 3 or not entry.has_all(["id", "hex", "gear"]):
+		if not entry is Dictionary or entry.size() != 3 + int(entry.has("name")) or not entry.has_all(["id", "hex", "gear"]) \
+				or not entry.get("name", "") is String:
 			return "Badly formed dino."
 		var id: Variant = entry["id"]
 		var hex: Variant = entry["hex"]
@@ -888,8 +892,8 @@ func hit_factors(f: Fighter, target: Fighter, from: Vector2i, ranged := false) -
 	var factors := [
 		["Accuracy", f.aim(ranged)],
 		["Distance", -DISTANCE_PENALTY * (Hex.distance(from, target.hex) - 1)],
-		["Higher ground", HEIGHT_BONUS * terrain.range_bonus(from, target.hex)],
-		["Target size and speed", -target.evasion],
+		["Higher ground", height_bonus(from, target.hex)],
+		["Evasion", -target.evasion],
 	]
 	if ranged and is_crowded(f, from):
 		factors.append(["Enemy up close", -CROWDED])
@@ -911,6 +915,11 @@ func hit_factors(f: Fighter, target: Fighter, from: Vector2i, ranged := false) -
 	if target.marked and not ranged and "marked" in f.perks:
 		factors.append(["Marked", Tech.NUMBERS["marked"]])
 	return factors.filter(func(factor: Array) -> bool: return factor[1] != 0)
+
+
+# How much more likely an attack is to hit for coming from higher up, in percent.
+func height_bonus(from: Vector2i, to: Vector2i) -> int:
+	return HEIGHT_BONUS * (int(terrain.heights[from] - terrain.heights[to] >= HIGH_GROUND) + terrain.range_bonus(from, to))
 
 
 # How many of a dino's pack are next to a target, not counting itself.

@@ -21,6 +21,15 @@ const STOP_RADIUS := 19.0
 const FAR_RADIUS := 6.0
 # Stops are diamonds, this much wider than a circle of the same radius.
 const DIAMOND := 1.3
+# How much of the map to show around a continent up close, in map units.
+const AROUND := 10.0
+const SHELF := Color("123b49")
+# Shades of a continent's color.
+const LOWLAND := Color(0.84, 0.84, 0.84)
+const HIGHLAND := Color.WHITE
+const FAULT := Color(0.55, 0.85, 0.95, 0.24)
+const RIDGE := Color(1.0, 1.0, 1.0, 0.2)
+const RIDGE_SHADE := Color(0.0, 0.0, 0.0, 0.3)
 # Zoomed out further than this many pixels per map unit, stops are drawn small.
 const CLOSE_UP := 5.0
 
@@ -30,16 +39,20 @@ var focus := -1
 # Where the players of a co-op run want to go, as {lane, name, color}.
 var votes: Array = []
 
-# What is in view, and how far the map is turned. Continents that are crossed up or down the
-# map are turned on their side up close, as the screen is wide.
+# What is in view, and how far the map is turned. Up close a continent is turned so that its
+# route runs across the screen, which is wide.
 var _view := WorldAtlas.BOUNDS
 var _turn := 0.0
 var _land := Node2D.new()
+# Shallow water, below every continent.
+var _shelf := Node2D.new()
 var _lines := Node2D.new()
 var _stops := Control.new()
 var _world_id := ""
-# A node for each continent.
+# A node for each continent, and the outlines to draw on them, closed.
 var _continents: Array[Node2D] = []
+var _coasts := []
+var _borders := []
 var _shapes: WorldShapes
 var _hover := {}
 var _time := 0.0
@@ -49,6 +62,7 @@ var _glide: Tween
 func _ready() -> void:
 	clip_contents = true
 	add_child(_land)
+	_land.add_child(_shelf)
 	_land.add_child(_lines)
 	_lines.draw.connect(_draw_lines)
 	_stops.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
@@ -82,31 +96,51 @@ func show_world(world_id: String) -> void:
 	_shapes = WorldAtlas.shapes(world_id)
 	for old in _continents:
 		old.queue_free()
+	for old in _shelf.get_children():
+		old.queue_free()
 	_continents.clear()
+	_coasts = _shapes.land.map(_close)
+	_borders = _shapes.provinces.map(_close)
 	for i in _shapes.land.size():
 		var continent := Node2D.new()
 		continent.modulate = SEA.lerp(WorldAtlas.continent(world_id, i)["color"], 0.4)
 		_continents.append(continent)
 		_land.add_child(continent)
-		for points in _shapes.land[i]:
-			var shape := Polygon2D.new()
-			shape.polygon = points
-			continent.add_child(shape)
+		_fill(_shelf, _shapes.shelf[i], SHELF)
+		_fill(continent, _shapes.land[i], LOWLAND)
+		_fill(continent, _shapes.highlands[i], HIGHLAND)
 	_land.move_child(_lines, -1)
 	_lines.queue_redraw()
+
+
+func _fill(on: Node2D, outlines: Array, color: Color) -> void:
+	for points in outlines:
+		var shape := Polygon2D.new()
+		shape.polygon = points
+		shape.color = color
+		on.add_child(shape)
+
+
+func _close(outlines: Array) -> Array:
+	return outlines.map(func(points: PackedVector2Array) -> PackedVector2Array: return points + PackedVector2Array([points[0]]))
 
 
 # Show a continent, or the world with -1.
 func look_at_continent(index: int, at_once := false) -> void:
 	focus = index
-	var target: Rect2 = WorldAtlas.BOUNDS if index == -1 else _shapes.views[index].grow(2.0)
+	var target := WorldAtlas.BOUNDS
 	var turn := 0.0
 	if index != -1:
+		# The shortest turn that makes the route run left or right.
 		var heading: float = WorldAtlas.continent(_world_id, index)["heading"]
-		if absf(heading) == 90.0:
-			turn = deg_to_rad(-heading)
-			# The same middle, on its side.
-			target = Rect2(target.get_center() - Vector2(target.size.y, target.size.x) / 2.0, Vector2(target.size.y, target.size.x))
+		turn = -deg_to_rad(wrapf(heading, -90.0, 90.0))
+		target = Rect2(_shapes.stops[index][0][0].rotated(turn), Vector2.ZERO)
+		for row in _shapes.stops[index]:
+			for place in row:
+				target = target.expand(place.rotated(turn))
+		target = target.grow(AROUND)
+		# Views are kept by their middle, on the map as it lies.
+		target.position = target.get_center().rotated(-turn) - target.size / 2.0
 	if _glide != null:
 		_glide.kill()
 	if at_once:
@@ -153,19 +187,34 @@ func _draw() -> void:
 
 
 func _draw_lines() -> void:
+	# Faults run under the sea between the plates.
+	for line in _shapes.plates if _shapes != null else []:
+		_outline(line, FAULT, 1.0)
 	for i in _continents.size():
 		var color: Color = WorldAtlas.continent(_world_id, i)["color"]
 		var bright := 0.9 if run == null or i == run.continent else 0.4
+		for points in _shapes.lakes[i]:
+			_lines.draw_colored_polygon(points, SHELF)
+			_outline(points + PackedVector2Array([points[0]]), Color(color, bright * 0.6), 1.0)
 		if run != null:
-			for points in _shapes.provinces[i]:
+			for points in _borders[i]:
 				_outline(points, Color(color, bright * 0.2), 1.0)
-		for points in _shapes.land[i]:
+		for points in _coasts[i]:
 			_outline(points, Color(color, bright), 1.8 if bright > 0.5 else 1.2)
+	# Too small to see on the pictures of worlds.
+	if run != null:
+		# Upright, however the map is turned.
+		var foot := Vector2(1.1, 0.7).rotated(-_turn)
+		var top := Vector2(0.0, -1.0).rotated(-_turn)
+		var middle := Vector2(0.1, 0.7).rotated(-_turn)
+		var other_foot := Vector2(-1.1, 0.7).rotated(-_turn)
+		for at in _shapes.ridges:
+			_lines.draw_colored_polygon(PackedVector2Array([at + other_foot, at + top, at + middle]), RIDGE)
+			_lines.draw_colored_polygon(PackedVector2Array([at + middle, at + top, at + foot]), RIDGE_SHADE)
 
 
 func _outline(points: PackedVector2Array, color: Color, width: float) -> void:
-	_lines.draw_polyline(points + PackedVector2Array([points[0]]), color, width / _zoom())
-
+	_lines.draw_polyline(points, color, width / _zoom())
 
 func _draw_stops() -> void:
 	if run == null:
@@ -337,8 +386,9 @@ func _gui_input(event: InputEvent) -> void:
 		if not found.is_empty() and _can_go(found["continent"], found["row"], found["lane"]):
 			chosen.emit(found["lane"])
 		elif focus == -1:
-			for i in _shapes.views.size():
-				if Rect2(_to_screen(_shapes.views[i].position), _shapes.views[i].size * _zoom()).has_point(event.position):
+			var at: Vector2 = _view.get_center() + (event.position - size / 2.0) / _zoom()
+			for i in _shapes.land.size():
+				if _shapes.land[i].any(func(points: PackedVector2Array) -> bool: return Geometry2D.is_point_in_polygon(at, points)):
 					look_at_continent(i)
 					return
 	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_WHEEL_DOWN and focus != -1:

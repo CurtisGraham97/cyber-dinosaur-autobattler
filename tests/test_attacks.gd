@@ -14,6 +14,7 @@ func _initialize() -> void:
 	_test_stats()
 	_test_gun_damage()
 	_test_from_above()
+	_test_high_ground()
 	_test_both()
 	_test_crowded()
 	_test_instead()
@@ -59,6 +60,23 @@ func _test_from_above() -> void:
 	var far := game.range_hexes(game.fighters[0], true).size()
 	game.terrain.heights[MIDDLE] = 21
 	_expect(game.range_hexes(game.fighters[0], true).size() > far and game.range_hexes(game.fighters[0], false).size() == 6, "only shots carry further from up there")
+
+
+# A step up already helps to hit, in melee and from range, and the target's evasion is named.
+func _test_high_ground() -> void:
+	for case in [[-4, 0], [0, 0], [1, 0], [2, 5], [4, 5], [5, 10], [9, 10], [10, 15]]:
+		for ranged in [false, true]:
+			var game := _stage([["trex", MIDDLE, {"laser": 1}]], [["raptor", MIDDLE + Vector2i(1, 0)]])
+			var pair := [game.fighters[0], game.fighters[1], MIDDLE, ranged]
+			game.terrain.heights[MIDDLE] = 10
+			game.terrain.heights[MIDDLE + Vector2i(1, 0)] = 10
+			var level: int = game.hit_chance.callv(pair)
+			game.terrain.heights[MIDDLE + Vector2i(1, 0)] = 10 - case[0]
+			var factors: Array = game.hit_factors.callv(pair)
+			_expect(factors.filter(func(factor: Array) -> bool: return factor[0] == "Higher ground") == ([] if case[1] == 0 else [["Higher ground", case[1]]])
+					and game.hit_chance.callv(pair) == level + case[1], "%d m up gives +%d%%: %s" % [case[0], case[1], factors])
+			_expect(["Evasion", -10] in factors, "evasion is shown")
+	_expect(Match.HIGH_GROUND <= Terrain.MAX_CLIMB, "a neighbour that can be walked to can be below")
 
 
 # A dino fires as well as biting, so a gun must not kill on its own.

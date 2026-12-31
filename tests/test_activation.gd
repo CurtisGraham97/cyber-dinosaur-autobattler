@@ -113,11 +113,11 @@ func _test_pack() -> void:
 		var found := game.hit_factors(game.fighters[i], foe, game.fighters[i].hex).filter(func(factor: Array) -> bool: return factor[0] == "Pack tactics")
 		return 0 if found.is_empty() else found[0][1]
 	var each := Ability.value("raptor", "pack", false)
-	_expect(bonus.call(0) == each * 2, "two other raptors beside it")
-	_expect(bonus.call(3) == 0, "only raptors get it")
-	_expect(bonus.call(4) == each * 3, "one further off counts all three")
+	_expect(bonus.call(0) == each * 3, "two other raptors and a compy beside it")
+	_expect(bonus.call(3) == Ability.value("compy", "pack", false) * 3, "a compy gets less of it")
+	_expect(bonus.call(4) == each * 4, "one further off counts all four")
 	game.fighters[1].hp = 0.0
-	_expect(bonus.call(0) == each, "the dead don't help")
+	_expect(bonus.call(0) == each * 2, "the dead don't help")
 
 
 # Who acts, as "side:dino", until the turn is over. Everyone just ends their go.
