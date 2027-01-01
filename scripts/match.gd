@@ -4,10 +4,9 @@ extends RefCounted
 # it can make one ranged and one melee attack, in either order, and move before, between and
 # after them, up to its move in all. Anything else it does (a bomb, its ability, an objective)
 # takes the place of both attacks, except that a pounce is only its melee attack and a spit
-# only its ranged one. When every dino has been activated a new
-# turn starts, and the next side goes first. A side that `cycles` doesn't wait for that: once
-# all of its dinos have been activated they start again, for as long as any other side has some
-# that haven't been. So a small army gets as many goes as a big one.
+# only its ranged one. A side with nothing left to activate waits while
+# the others carry on. When every dino on every side has been activated a new turn starts, and
+# the next side goes first.
 #
 # There can be up to six sides, each against all the others. A side can be several players, who
 # each command the dinos they own: they activate one each in turn, for as long as they have any.
@@ -75,15 +74,9 @@ var roller := Callable()
 # Hexes nobody can stand on or walk through: a mission's or a game mode's props.
 var obstacles := {}
 
-# Which sides activate their dinos again while another still has some to activate. All of them,
-# except in missions.
-var cycles := []
-
 var _first_side := 0
 # The player of each side who acted last.
 var _last := [-1, -1]
-# Which sides have started again this turn.
-var _lapped := []
 var _rng := RandomNumberGenerator.new()
 
 
@@ -93,10 +86,6 @@ func _init(p_terrain: Terrain, dice_seed: int, p_sides := 2) -> void:
 	sides = p_sides
 	_last.resize(sides)
 	_last.fill(-1)
-	cycles.resize(sides)
-	cycles.fill(true)
-	_lapped.resize(sides)
-	_lapped.fill(false)
 
 
 # The most dinos each of a number of players can field.
@@ -154,10 +143,8 @@ func order() -> Array:
 	copy.player = player
 	copy.turn = turn
 	copy.active = active
-	copy.cycles = cycles
 	copy._first_side = _first_side
 	copy._last = _last.duplicate()
-	copy._lapped = _lapped.duplicate()
 	var out := [[side, player]]
 	var events: Array[Dictionary] = []
 	for i in fighters.size() * 3:
@@ -452,7 +439,7 @@ func timeout_command() -> Dictionary:
 # Everything that changes during a battle, except the dice.
 func to_state() -> Dictionary:
 	return {"side": side, "player": player, "last": _last.duplicate(), "turn": turn, "active": active, "winner": winner,
-			"first_side": _first_side, "lapped": _lapped.duplicate(), "fighters": fighters.map(func(f: Fighter) -> Array:
+			"first_side": _first_side, "fighters": fighters.map(func(f: Fighter) -> Array:
 				return [f.hex, f.hp, f.shield, f.armour, f.used, f.ready, f.stunned, f.charging, f.armed, f.shot, f.struck, f.bristling,
 						f.slowed, f.blinded, f.rest, f.eaten, f.owner, f.extra, f.hounded, f.elusive, f.plates, f.trampled, f.scared,
 						f.watching, f.marked])}
@@ -468,9 +455,6 @@ func load_state(state: Dictionary) -> bool:
 			return false
 	var last: Variant = state.get("last")
 	if not last is Array or last.size() != sides or not last.all(func(n: Variant) -> bool: return n is int and n >= -1 and n < MAX_PLAYERS):
-		return false
-	var lapped: Variant = state.get("lapped")
-	if not lapped is Array or lapped.size() != sides or not lapped.all(func(b: Variant) -> bool: return b is bool):
 		return false
 	var rows: Variant = state.get("fighters")
 	if not rows is Array or rows.size() != fighters.size():
@@ -501,7 +485,6 @@ func load_state(state: Dictionary) -> bool:
 	active = state["active"]
 	winner = state["winner"]
 	_first_side = state["first_side"]
-	_lapped = lapped.duplicate()
 	for i in rows.size():
 		var f := fighters[i]
 		f.hex = rows[i][0]
@@ -1087,21 +1070,13 @@ func _finish(f: Fighter, events: Array[Dictionary]) -> void:
 	_go_on(events)
 
 
-# Work out who is next.
+# Work out who is next. Nobody starts again until every side is done.
 func _go_on(events: Array[Dictionary]) -> void:
-	# The turn lasts until every side has been round once.
-	if not range(sides).any(func(i: int) -> bool: return _has_ready(i) and not _lapped[i]):
+	var next := _next_side(side + 1)
+	if next == -1:
 		_new_turn(events)
-		return
-	for k in range(1, sides + 1):
-		var i := (side + k) % sides
-		if cycles[i] and not _has_ready(i) and not living(i).is_empty():
-			_lapped[i] = true
-			_refresh(i)
-		# They may all have been stunned.
-		if _has_ready(i):
-			_hand_to(i)
-			return
+	else:
+		_hand_to(next)
 
 
 # The first side from one on, going round, with a dino to activate; or -1.
@@ -1150,14 +1125,8 @@ func _new_turn(events: Array[Dictionary]) -> void:
 		_first_side = (_first_side + 1) % sides
 		while living(_first_side).is_empty():
 			_first_side = (_first_side + 1) % sides
-	# A side part-way round again carries on from there, and the sides keep taking turns.
-	var part_way := range(sides).filter(func(i: int) -> bool: return _lapped[i] and _has_ready(i))
-	if not part_way.is_empty():
-		_first_side = (side + 1) % sides
 	for i in sides:
-		if not i in part_way:
-			_refresh(i)
-	_lapped.fill(false)
+		_refresh(i)
 	var next := _next_side(_first_side)
 	if next != -1:
 		_hand_to(next)

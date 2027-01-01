@@ -73,10 +73,10 @@ func _test_turns() -> void:
 	_expect(order == [0, 2, 1, 3, 0, 2, 1, 3], "sides take turns, and so do team mates: %s" % [order])
 	order = _order(game, 8)
 	_expect(order == [2, 0, 3, 1, 2, 0, 3, 1], "the other side starts the next turn, and nobody goes twice running: %s" % [order])
-	# Uneven armies: the smaller one goes round again until the bigger has been.
+	# Uneven armies: the smaller one waits until the bigger is done.
 	game = _stage([[0, 0], [0, 0], [0, 0], [1, 0], [2, 1]], 2)
-	order = _order(game, 7)
-	_expect(order == [0, 2, 1, 2, 0, 2, 0] and game.turn == 2, "nobody gets goes in a row for having more dinos: %s" % [order])
+	order = _order(game, 5)
+	_expect(order == [0, 2, 1, 0, 0] and game.turn == 2 and game.side == 1, "the bigger army finishes before anyone starts again: %s" % [order])
 	# Part-way through a go, and with someone who has nothing left this turn.
 	game = _stage([[0, 0], [1, 0], [2, 1], [2, 1], [3, 1]], 2)
 	game.apply({"type": "end", "unit": 0}, 0)
@@ -84,10 +84,10 @@ func _test_turns() -> void:
 	var state := game.to_state()
 	_expect(game.order() == [[1, 2], [0, 1], [1, 3], [0, 0]], "the order part-way through a turn: %s" % [game.order()])
 	_expect(game.to_state() == state, "looking ahead changes nothing")
-	# With one dino each and two on one team, the odd one out isn't always the same.
+	# With one dino each and two on one team, who goes first of the two changes each turn.
 	game = _stage([[0, 0], [1, 0], [2, 1]], 2)
 	order = _order(game, 7)
-	_expect(order == [0, 2, 1, 2, 0, 2, 1], "team mates go on taking turns in the next turn: %s" % [order])
+	_expect(order == [0, 2, 1, 2, 0, 1, 0], "team mates go on taking turns in the next turn: %s" % [order])
 
 
 func _test_free_for_all() -> void:

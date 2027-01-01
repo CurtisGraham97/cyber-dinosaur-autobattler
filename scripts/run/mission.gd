@@ -1,7 +1,7 @@
 class_name Mission
 extends Match
 # A solo battle with an objective; see Objective for what each asks. Side 0 is the player.
-# Wiping out the enemy, reinforcements included, always wins.
+# Wiping out the enemy, any still to land included, always wins.
 #
 # On top of what Match does, there is a command for objectives you work from the next hex:
 #   {"type": "interact", "unit": int}
@@ -22,9 +22,8 @@ const COOP_SPLIT := 12  # The first player's last row.
 const ENEMY_START_COLS := Vector2i(17, 26)
 const BOSS_PLACE := Vector2i(22, 13)
 const CONVOY_GROWTH := 0.12
-# Turns on which reinforcements arrive, in equal groups. If there are too few for them all, the
-# first in the list come first.
-const ARRIVAL_TURNS := [3, 5]
+# Turns on which more of the enemy land when defending, in equal groups. If there are too few for
+# them all, the first in the list come first. In other missions everyone is there from the start.
 const SIEGE_TURNS := [2, 4, 3, 5]
 # When defending, you start this many steps from the post, or further if there are fewer places
 # than this for each player. The enemy lands a few steps outside that, within a band.
@@ -74,8 +73,6 @@ var _camp := 0
 func _init(p_terrain: Terrain, dice_seed: int, p_objective: String) -> void:
 	super(p_terrain, dice_seed)
 	objective = p_objective
-	# The computer doesn't stand about while the player finishes.
-	cycles = [false, true]
 	turn_limit = Objective.get_type(objective)["turns"]
 	for wanted in PLACES[objective]:
 		sites.append(_good_ground(wanted))
@@ -129,10 +126,6 @@ func _pick_landing(last: Vector2i, rng: RandomNumberGenerator) -> Vector2i:
 	return away[rng.randi() % away.size()] if not away.is_empty() else near[rng.randi() % near.size()]
 
 
-func _arrival_turns() -> Array:
-	return SIEGE_TURNS if objective == "defend" else ARRIVAL_TURNS
-
-
 # The next group to land in a siege as {turn, hex, count}, or empty.
 func next_landing() -> Dictionary:
 	var turns := arrivals.keys().filter(func(when: int) -> bool: return landings.has(when))
@@ -154,7 +147,7 @@ func _good_ground(wanted: Vector2i) -> Vector2i:
 	return best
 
 
-# Place an enemy wave from Campaign.make_wave, holding back its reinforcements. Returns the
+# Place an enemy wave from Campaign.make_wave, holding back those who land later. Returns the
 # entries to put on the board now: the enemies, and the convoy (with "side" 0) if there is one.
 # `depth` is how far into the run this is.
 func deploy(wave: Array[Dictionary], depth: int, placing_seed: int) -> Array[Dictionary]:
@@ -186,9 +179,8 @@ func deploy(wave: Array[Dictionary], depth: int, placing_seed: int) -> Array[Dic
 		taken[entry["hex"]] = true
 		placed.append(entry)
 	var number := 0
-	var turns := _arrival_turns()
 	for entry in late:
-		var when: int = turns[number % turns.size()]
+		var when: int = SIEGE_TURNS[number % SIEGE_TURNS.size()]
 		arrivals[when] = arrivals.get(when, []) + [entry]
 		number += 1
 	if objective == "defend":

@@ -457,8 +457,11 @@ func _test_backdrops(run: Campaign) -> void:
 				_expect(star.size == Vector2(1278, 923) and top < 0.0, "the brachio's head is cut off, on purpose")
 			else:
 				_expect(top >= 0.0, "all of the %s is on the page" % all[i])
-	run.continent = 1
 	run.lives = 1
+	run.continent = 0
+	battle.screen.show_result({"victory": false, "gold": 20, "salvage": 0, "hatched": [], "wounded": [], "dead": [], "boss": true})
+	await _shot("defeat_first")
+	run.continent = 1
 	battle.screen.show_result({"victory": false, "gold": 20, "salvage": 0, "hatched": [], "wounded": [["Raptor", 0]], "dead": [], "boss": false})
 	await _shot("defeat")
 	run.spoils.assign(Tech.TYPES.keys().slice(0, 3))

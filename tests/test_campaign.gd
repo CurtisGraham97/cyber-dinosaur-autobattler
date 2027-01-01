@@ -632,15 +632,34 @@ func _test_objectives() -> void:
 	game.fighters[1].hp = 0.0
 	_pass_turn(game)
 	_expect(game.fighters.size() == 3 and game.fighters[2].side == 1 and game.fighters[2].ready, "in a siege they land the next turn")
-	game = _stage("uplink", [Vector2i(5, 13)], [Vector2i(20, 13)])
-	wave = [{"id": "compy", "gear": {}, "late": true}]
+	wave = [{"id": "compy", "gear": {}, "late": true}, {"id": "compy", "gear": {}, "late": true}]
+	game = _stage("defend", [Vector2i(5, 13)], [Vector2i(20, 13)])
 	game.deploy(wave, 0, 1)
 	game.start()
 	game.fighters[1].hp = 0.0
 	_pass_turn(game)
-	_expect(game.winner == Match.PLAYING and game.fighters.size() == 2, "the fight goes on while more are coming")
+	game.apply({"type": "end", "unit": 2}, 1)
+	game.fighters[2].hp = 0.0
 	_pass_turn(game)
-	_expect(game.fighters.size() == 3 and game.fighters[2].side == 1 and game.fighters[2].ready, "reinforcements arrive")
+	_expect(game.winner == Match.PLAYING and game.arrivals.keys() == [4], "the fight goes on while more are coming")
+	# Everywhere else the whole enemy is there from the start.
+	var run := Campaign.begin(["strike"], 5)
+	run.saves = false
+	for continent in WorldAtlas.BOSS_GEAR.size():
+		run.continent = continent
+		for objective: String in Objective.TYPES:
+			var land := Terrain.new()
+			land.generate(continent + 1)
+			run.row = 0
+			run.stop().merge({"kind": "boss" if objective == "boss" else "fight", "objective": objective}, true)
+			var army := run.make_wave()
+			var fight := Mission.new(land, 1, objective)
+			var here := fight.deploy(army, 0, 1).filter(func(entry: Dictionary) -> bool: return entry["id"] != "convoy")
+			_expect(fight.arrivals.is_empty() == (objective != "defend") and (here.size() == army.size()) == (objective != "defend"), "waves only when defending (%s, continent %d)" % [objective, continent + 1])
+			var places := {}
+			for entry in here:
+				places[entry["hex"]] = true
+			_expect(places.size() == here.size(), "and there is room for them all (%s)" % objective)
 
 
 # Defending: a camp around the post with room for everyone, and landings close by on all sides.

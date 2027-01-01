@@ -131,53 +131,53 @@ func _order(game: Match) -> Array:
 	return order
 
 
-# The computer's dinos start again once all have been, until the player's are done too.
+# Every side has to be done before anyone starts again.
 func _test_cycling() -> void:
 	var five := range(5).map(func(i: int) -> Array: return ["raptor", Vector2i(3, 8 + i)])
 	var two := range(2).map(func(i: int) -> Array: return ["trex", Vector2i(23, 8 + i)])
-	var game := _stage(five, two, 1, "defend")
-	game.cycles = [false, true]
-	_expect(_order(game) == ["0:0", "1:5", "0:1", "1:6", "0:2", "1:5", "0:3", "1:6", "0:4"], "the computer goes round again")
-	_expect(game.turn == 2 and game.side == 1 and _order(game) == ["1:5", "0:0", "1:6", "0:1", "1:5", "0:2", "1:6", "0:3", "1:5", "0:4"], "and the next turn")
-	# It carries on from where it was, rather than starting with the same dino.
-	_expect(game.side == 1 and not game.fighters[5].ready and game.fighters[6].ready, "part-way round carries over")
-	_expect(_stage(five, two, 1, "defend").cycles == [false, true], "missions let the computer")
-	game = _stage(five, two)
-	_expect(_order(game) == ["0:0", "1:5", "0:1", "1:6", "0:2", "1:5", "0:3", "1:6", "0:4"] and game.side == 1, "and so does either player against another")
-	game = _stage(two, five)
-	_expect(_order(game) == ["0:0", "1:2", "0:1", "1:3", "0:0", "1:4", "0:1", "1:5", "0:0", "1:6"], "whoever has the smaller army")
-	# With three sides, all go round until the biggest army has been.
+	for objective: String in ["defend", ""]:
+		var game := _stage(five, two, 1, objective)
+		_expect(_order(game) == ["0:0", "1:5", "0:1", "1:6", "0:2", "0:3", "0:4"], "the smaller army waits (%s)" % objective)
+		_expect(game.turn == 2 and game.side == 1 and _order(game) == ["1:5", "0:0", "1:6", "0:1", "0:2", "0:3", "0:4"], "and the next turn, going first")
+		game = _stage(two, five, 1, objective)
+		_expect(_order(game) == ["0:0", "1:2", "0:1", "1:3", "1:4", "1:5", "1:6"], "whoever has it (%s)" % objective)
+		game = _stage(five.slice(0, 2), two, 1, objective)
+		_expect(_order(game) == ["0:0", "1:2", "0:1", "1:3"] and game.side == 1, "equal armies take turns")
+	# With three sides, the biggest army finishes alone.
+	var game := _stage(five, two)
 	var three := Match.new(game.terrain, 1, 3)
 	for entry in [[0, 1], [1, 2], [2, 4]]:
 		for i in entry[1]:
 			three.add(Fighter.new({"id": "raptor", "hex": Vector2i(3 + 8 * entry[0], 8 + i), "gear": {}}, entry[0]))
 	three.start()
-	_expect(_order(three) == ["0:0", "1:1", "2:3", "0:0", "1:2", "2:4", "0:0", "1:1", "2:5", "0:0", "1:2", "2:6"] and three.turn == 2 and three.side == 1, "three sides stay in step")
+	_expect(_order(three) == ["0:0", "1:1", "2:3", "1:2", "2:4", "2:5", "2:6"] and three.turn == 2 and three.side == 1, "three sides wait for each other")
 	var follower := Match.new(game.terrain, 1, 3)
 	for f in three.fighters:
 		follower.add(Fighter.new({"id": "raptor", "hex": f.hex, "gear": {}}, f.side))
 	for i in 5:
 		three.apply(three.timeout_command(), three.side)
 	var state: Dictionary = bytes_to_var(var_to_bytes(three.to_state()))
-	_expect(true in state["lapped"] and follower.load_state(state) and _order(follower) == _order(three), "which a copy can follow part-way")
-	for bad: Variant in [-1, [], [true, false], [0, 0, 0]]:
-		state["lapped"] = bad
-		_expect(not follower.load_state(state), "lapped %s is refused" % [bad])
-	game = _stage(two, five, 1, "defend")
-	_expect(_order(game) == ["0:0", "1:2", "0:1", "1:3", "1:4", "1:5", "1:6"], "nor the player: they wait")
-	game = _stage(five.slice(0, 2), two, 1, "defend")
-	_expect(_order(game) == ["0:0", "1:2", "0:1", "1:3"] and game.side == 1, "equal armies are as before")
-	# A stun costs a go, even with nobody else to act.
-	game = _stage(five, two.slice(0, 1), 1, "defend")
+	_expect(follower.load_state(state) and _order(follower) == _order(three), "which a copy can follow part-way")
+	# A dino that falls before its go isn't waited for.
+	game = _stage(five.slice(0, 2), two)
 	game.apply({"type": "end", "unit": 0}, 0)
-	game.fighters[5].stunned = true
-	game.apply({"type": "end", "unit": 5}, 1)
+	game.apply({"type": "end", "unit": 2}, 1)
+	game.fighters[3].hp = 0.0
 	game.apply({"type": "end", "unit": 1}, 0)
-	_expect(game.side == 0 and not game.fighters[5].stunned, "stunned, it misses one")
-	game.apply({"type": "end", "unit": 2}, 0)
-	_expect(game.side == 1, "and only one")
+	_expect(game.turn == 2, "nobody waits for the dead")
+	# A stun costs a go, even with nobody else to act.
+	game = _stage(two.slice(0, 1), five.slice(0, 1), 1, "defend")
+	game.apply({"type": "end", "unit": 0}, 0)
+	game.fighters[1].stunned = true
+	game.apply({"type": "end", "unit": 1}, 1)
+	_expect(game.turn == 2 and game.side == 0 and not game.fighters[1].stunned, "stunned, it misses one")
+	game.apply({"type": "end", "unit": 0}, 0)
+	_expect(game.turn == 3 and game.fighters[1].ready, "and only one")
 	# Half-way through can be saved and sent.
-	var copy := _stage(five, two.slice(0, 1), 1, "defend")
+	game = _stage(five, two, 1, "defend")
+	for i in 5:
+		game.apply(game.timeout_command(), game.side)
+	var copy := _stage(five, two, 1, "defend")
 	_expect(copy.load_state(game.to_state()) and copy.to_state() == game.to_state() and _order(copy) == _order(game), "and carried on from")
 	# Reinforcements are ready when they arrive.
 	game = _stage(five, two, 1, "defend")

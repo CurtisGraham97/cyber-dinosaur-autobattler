@@ -451,7 +451,7 @@ func take_spoils(id: String) -> void:
 
 
 # The enemy army for the current fight as {id, hex, gear, power, ...}, strongest first. Those
-# marked "late" arrive as reinforcements.
+# marked "late" arrive in waves, which only happens when defending.
 func make_wave() -> Array[Dictionary]:
 	var here := stop()
 	var rng := RandomNumberGenerator.new()
@@ -481,7 +481,7 @@ func make_wave() -> Array[Dictionary]:
 	var favoured: String = ["shield", "armour", "flesh"][rng.randi() % 3]
 	_fit_wave(wave, gear_budget + maxi(left, 0), favoured, rng)
 	wave.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return Catalog.cost(a["id"]) > Catalog.cost(b["id"]))
-	var late := roundi(count * Objective.get_type(here["objective"])["late"])
+	var late := roundi(count * Objective.get_type(here["objective"]).get("late", 0.0))
 	for k in late:
 		wave[count - 1 - k]["late"] = true
 

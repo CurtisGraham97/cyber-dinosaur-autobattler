@@ -719,7 +719,7 @@ func _result_plate(victory: bool, newcomer := "") -> VBoxContainer:
 	_backdrop(victory, run.continent)
 	var own := run.army()
 	if not victory:
-		_show_star(run.land()["boss"][0], WorldAtlas.BOSS_GEAR[run.continent])
+		_show_star(run.land()["boss"][0], WorldAtlas.BOSS_GEAR[run.continent], run.land()["boss"][1])
 	elif newcomer != "":
 		_show_star(newcomer, {})
 	elif not own.is_empty():
@@ -745,9 +745,10 @@ func _show_country(biome: String, won: bool) -> TextureRect:
 	return picture
 
 
-# A live dino standing on the floor of the backdrop, with its whole head on the page.
-func _show_star(id: String, gear: Dictionary) -> void:
-	var stage := Portraits.live(id, gear, Vector2i(1650, 1192))
+# A live dino standing on the floor of the backdrop, with its whole head on the page. `look` is the
+# name of a boss, for those with parts of their own.
+func _show_star(id: String, gear: Dictionary, look := "") -> void:
+	var stage := Portraits.live(id, gear, Vector2i(1650, 1192), look)
 	_page.add_child(stage)
 	var feet: float = stage.get_meta("feet")
 	var reach: float = 923.0 * (feet - stage.get_meta("top"))
@@ -827,7 +828,7 @@ func _show_spoils(result: Dictionary) -> void:
 	# Only a strip shows above the upgrades: the part with the ground.
 	_backdrop(true, run.continent - 1).position.y = -330
 	var boss: Array = run.land(run.continent - 1)["boss"]
-	Rig.picture(_page, portraits.dino_texture({"id": boss[0], "gear": {}}, Vector2i(960, 520)), Vector2(560, 303)).position = Vector2(700, 6)
+	Rig.picture(_page, portraits.dino_texture({"id": boss[0], "gear": {}, "look": boss[1]}, Vector2i(960, 520)), Vector2(560, 303)).position = Vector2(700, 6)
 	var column := Rig.fitted_plate(_page, Vector2(44, 18), 600, 18.0)
 	column.add_theme_constant_override("separation", 4)
 	var top := HBoxContainer.new()

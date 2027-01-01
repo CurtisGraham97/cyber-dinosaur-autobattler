@@ -25,7 +25,7 @@ A run crosses one of three made-up worlds, alone or with a friend. Each world ha
 - A dino that falls comes back wounded (half flesh). If it falls again while wounded it is gone. Ranches heal for 10 gold; beating a boss heals everyone.
 - Winning an egg rescue also gives each player a random dino, or its price in gold if their army is full. It costs at most 30 gold on the first continent, 40 on the second and 50 on the third (`HATCH_MOST` in `campaign.gd`), and can be any kind after that.
 - Losing a fight costs one of three lives and pays 30 gold. You move on, except from a boss, which has to be beaten.
-- Killing every enemy, reinforcements included, wins any fight.
+- Killing every enemy wins any fight. All of them are there from the start, except when defending, where more land in waves and have to be killed too.
 - Defending puts you around a command post in the middle of the map. The enemy lands four or five steps outside your camp, on one side or two, and more come on turns 2 to 5, each time from another side. A red marker shows where and when the next group lands. The numbers are constants in `mission.gd`.
 - A rocket that hits does half its damage to enemies next to the target too (`splash` in `gear.gd`).
 - A bomb goes with any other attachments. Once a battle it hits every enemy next to its dino, without a roll. Flyers drop it and fly on. Anything else goes up with it, for twice the damage, and counts as fallen. Bombs and splash never hurt your own side.
@@ -36,7 +36,7 @@ A run crosses one of three made-up worlds, alone or with a friend. Each world ha
 - Standing at least 2 m above a target (`HIGH_GROUND`) gives +5% to hit, in melee too, and every full 5 m another 5% (`HEIGHT_BONUS`, both in `match.gd`). Every full 5 m also carries shots a hex further.
 - Players can name their dinos. A name is `name` in the dino's roster entry; without one it goes by its kind. `Fighter.clean_name` says what a name can be, `Fighter.name_of` what to call a dino, and `Campaign.rename` names one. In co-op it is the action `rename`, at the map or a stop, for a player's own dinos only. Army entries for online battles can have a name too, which the host cleans.
 - With a Hatchery, an egg gives a choice of two dinos, which has to be made before going on. With the Black Market, tech shops have one more attachment, at tier II for 40 gold.
-- Once the computer has activated all its dinos it starts again, if you still have some left. The turn ends when yours are done. You don't start again if the computer has the bigger army. In online battles every side does, so all get equal goes until the biggest army has been round once (`cycles` in `match.gd`).
+- Sides take turns to activate a dino. A side with none left waits while the other finishes; nobody starts again until every dino on every side has been activated. Then a new turn starts and the next side goes first. It is the same in the campaign and in online battles (`_go_on` in `match.gd`).
 - The run saves after every step on the map. Quitting during a fight restarts that fight.
 
 ## The battle map
