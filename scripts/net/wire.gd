@@ -3,7 +3,7 @@ extends RefCounted
 # The messages players send each other: dictionaries with a "type" and exactly the fields
 # listed here. Everything received is checked before use, as it may come from a modified game.
 
-const VERSION := 22
+const VERSION := 23
 const MAX_FROM_GUEST := 4096
 const MAX_FROM_HOST := 32768
 const MAX_NAME := 16

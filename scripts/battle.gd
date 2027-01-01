@@ -774,9 +774,7 @@ func _start_mission(p_run: Campaign) -> void:
 	dice.randomize()
 	_open_mission(dice.randi())
 	var held := run.saved_fight()
-	if held.is_empty():
-		screen.story.introduce_boss(run)
-	elif not _resume_fight(held):
+	if not held.is_empty() and not _resume_fight(held):
 		_open_mission(dice.randi())
 
 
@@ -1904,7 +1902,6 @@ func _on_mission(message: Dictionary) -> bool:
 		return false
 	_clear_mission()
 	_open_mission(0)
-	screen.story.introduce_boss(run)
 	return true
 
 

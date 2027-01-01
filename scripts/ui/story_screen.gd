@@ -10,8 +10,8 @@ var pages: Array = []
 var picture := TextureRect.new()
 var column: VBoxContainer
 var _plate: PanelContainer
-# Bosses already introduced, so that trying again goes straight to the fight.
-var _met := {}
+# Bosses whose fall has been told, so that drawing the screen again doesn't repeat it.
+var _fallen := {}
 
 
 func _init() -> void:
@@ -34,11 +34,13 @@ func tell(more: Array) -> void:
 		_show_page()
 
 
-func introduce_boss(run: Campaign) -> void:
-	var key := [run.world_id, run.world_seed, run.continent]
-	if run.stop()["kind"] == "boss" and not _met.has(key):
-		_met[key] = true
-		tell([Story.boss(run)])
+# What there is to tell, if anything, after the boss of this continent.
+func tell_fall(run: Campaign, continent: int) -> void:
+	var key := [run.world_id, run.world_seed, continent]
+	var page := Story.after_boss(run.world_id, continent)
+	if not page.is_empty() and not _fallen.has(key):
+		_fallen[key] = true
+		tell([page])
 
 
 # Put it all away at once.
@@ -57,39 +59,22 @@ func _show_page() -> void:
 	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	title.add_theme_constant_override("line_spacing", -12)
 	Rig.stripes(column, Rect2(0, 0, 0, 12))
-	var before := ""
 	for line: Array in page["lines"]:
-		_add_line(line[0], line[1], line[0] != before)
-		before = line[0]
-	for choice: Array in page.get("choices", []):
-		_add_button(choice[0], _choose.bind(choice[1]))
-	if not page.has("choices"):
-		_add_button(page["button"], _next)
+		_add_line(line[0], line[1])
+	Rig.button(column, page["button"], _next, true, false, 24).custom_minimum_size.y = 52
 	modulate.a = 0.0
 	create_tween().tween_property(self, "modulate:a", 1.0, FADE)
 
 
-# `named` is whether to say who it is, which a second line in a row doesn't need.
-func _add_line(who: String, text: String, named: bool) -> void:
+func _add_line(who: String, text: String) -> void:
 	if who == "":
 		Rig.wrapped(column, text, 17, Rig.TEXT)
 		return
-	var color := Rig.GOLD if who == Story.PELL else Rig.CYAN
 	var said := VBoxContainer.new()
 	said.add_theme_constant_override("separation", 0)
 	column.add_child(said)
-	if named:
-		Rig.heading(said, who, 20, color)
-	Rig.wrapped(said, "\"%s\"" % text if not text.contains("\"") else text, 17, color.lerp(Rig.TEXT, 0.6))
-
-
-func _add_button(text: String, action: Callable) -> void:
-	Rig.button(column, text, action, true, false, 24).custom_minimum_size.y = 52
-
-
-func _choose(page: Dictionary) -> void:
-	pages.insert(1, page)
-	_next()
+	Rig.heading(said, who, 20, Rig.CYAN)
+	Rig.wrapped(said, "\"%s\"" % text, 17, Rig.CYAN.lerp(Rig.TEXT, 0.6))
 
 
 func _next() -> void:

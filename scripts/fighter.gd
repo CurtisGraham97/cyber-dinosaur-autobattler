@@ -98,7 +98,7 @@ var guard := false
 
 
 # `entry` is a roster or wave entry: {id, hex, gear}, and "name" if its player gave it one. Solo fights can add a power multiplier,
-# "wounded" (starts with half its flesh), and for bosses a name, "health" and "might".
+# "wounded" (starts with half its flesh), and for bosses a name, "health", "might" and "blow".
 func _init(entry: Dictionary, p_side: int) -> void:
 	var d := Catalog.get_type(entry["id"])
 	gear = entry["gear"]
@@ -142,6 +142,8 @@ func _init(entry: Dictionary, p_side: int) -> void:
 		splash = w.get("splash", 0.0)
 		for layer in LAYERS:
 			shot_vs[layer] *= w["vs"][layer]
+	# After the gun, so that its shots are scaled too.
+	attack *= entry.get("blow", 1.0)
 
 
 # --- Names that players give their dinos. An entry holds one as "name", or has no such key.

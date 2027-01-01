@@ -6,7 +6,8 @@ extends RefCounted
 # takes the place of both attacks, except that a pounce is only its melee attack and a spit
 # only its ranged one. A side with nothing left to activate waits while
 # the others carry on. When every dino on every side has been activated a new turn starts, and
-# the next side goes first.
+# the next side goes first. A boss is never done: it acts each time its side has a go, before the
+# dino whose go it is, and a stun costs it one of those.
 #
 # There can be up to six sides, each against all the others. A side can be several players, who
 # each command the dinos they own: they activate one each in turn, for as long as they have any.
@@ -125,7 +126,8 @@ func foes(p_side: int) -> Array[Fighter]:
 
 # Whether a dino can be activated next: its side's go, its player's go, and not acted yet.
 func can_start(f: Fighter) -> bool:
-	return f.alive() and f.ready and f.side == side and f.owner in [player, Fighter.ANYONE]
+	return f.alive() and f.ready and f.side == side and f.owner in [player, Fighter.ANYONE] \
+			and (f.boss or not fighters.any(func(o: Fighter) -> bool: return o.boss and o.alive() and o.ready and o.side == f.side))
 
 
 # Who is up and who follows, as [side, player], by when each next gets a go if nobody falls.
@@ -137,6 +139,7 @@ func order() -> Array:
 		stand_in.hp = f.hp
 		stand_in.ready = f.ready
 		stand_in.stunned = f.stunned
+		stand_in.boss = f.boss
 		stand_in.owner = f.owner
 		copy.add(stand_in)
 	copy.side = side
@@ -953,7 +956,7 @@ func _attack(f: Fighter, target: Fighter, ranged: bool, events: Array[Dictionary
 			f.charging = false
 			event["stunned"] = target.alive()
 			# Lose this turn's activation, or the next one if it has already acted.
-			if target.ready:
+			if target.ready and not target.boss:
 				target.ready = false
 			else:
 				target.stunned = true
@@ -1067,12 +1070,17 @@ func _finish(f: Fighter, events: Array[Dictionary]) -> void:
 	if winner != PLAYING:
 		events.append({"type": "over", "winner": winner})
 		return
-	_go_on(events)
+	_go_on(events, f.boss)
 
 
 # Work out who is next. Nobody starts again until every side is done.
-func _go_on(events: Array[Dictionary]) -> void:
-	var next := _next_side(side + 1)
+func _go_on(events: Array[Dictionary], after_boss := false) -> void:
+	# A boss is ready again after anybody else's go, until the turn is over.
+	if not after_boss and fighters.any(func(f: Fighter) -> bool: return f.alive() and f.ready and not f.boss):
+		for f in fighters:
+			f.ready = f.ready or f.boss and f.alive()
+	# After a boss it is still its side's go.
+	var next := _next_side(side if after_boss else side + 1)
 	if next == -1:
 		_new_turn(events)
 	else:
@@ -1082,8 +1090,13 @@ func _go_on(events: Array[Dictionary]) -> void:
 # The first side from one on, going round, with a dino to activate; or -1.
 func _next_side(from: int) -> int:
 	for k in sides:
-		if _has_ready((from + k) % sides):
-			return (from + k) % sides
+		var i := (from + k) % sides
+		for f in living(i):
+			if f.boss and f.ready and f.stunned:
+				f.ready = false
+				f.stunned = false
+		if _has_ready(i):
+			return i
 	return -1
 
 
@@ -1107,8 +1120,8 @@ func _hand_to(p_side: int) -> void:
 func _refresh(p_side: int) -> void:
 	for f in fighters:
 		if f.side == p_side:
-			f.ready = f.alive() and not f.stunned
-			f.stunned = false
+			f.ready = f.alive() and (f.boss or not f.stunned)
+			f.stunned = f.stunned and f.boss
 			f.rest = maxi(f.rest - 1, 0)
 
 

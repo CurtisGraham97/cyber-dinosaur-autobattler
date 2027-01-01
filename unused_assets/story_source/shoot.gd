@@ -5,7 +5,7 @@ func _initialize() -> void:
 func _run() -> void:
 	var args := OS.get_cmdline_user_args()
 	var sets := []
-	for part in ["boss", "beats", "mystery", "win", "back"]:
+	for part in ["boss", "beats", "mystery", "win", "back", "fall"]:
 		if ResourceLoader.exists("res://shots_%s.gd" % part):
 			sets.append(load("res://shots_%s.gd" % part).new())
 	var draft := args[0].contains("draft")

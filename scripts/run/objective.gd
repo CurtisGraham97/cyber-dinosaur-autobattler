@@ -35,7 +35,7 @@ const TYPES := {
 	"boss": {
 		"name": "Boss", "color": Color(1.0, 0.25, 0.3), "turns": 16, "gold": 0,
 		"goal": "Take down the boss.",
-		"how": "Only the boss has to fall.",
+		"how": "Only the boss has to fall. It acts every time the enemy has a go.",
 	},
 }
 # Those that ordinary fights are picked from.

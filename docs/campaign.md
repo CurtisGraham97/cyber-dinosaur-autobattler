@@ -1,11 +1,13 @@
 # The campaign
 
-A run crosses one of three made-up worlds, alone or with a friend. Each world has seven continents, and each continent is a floor: seven rows of stops to pick a path through, then a sub-boss. Beating the last boss wins the run.
+A run crosses one of three made-up continents, alone or with a friend. Each continent has seven provinces, and each province is a floor: seven rows of stops to pick a path through, then a sub-boss. Beating the last boss wins the run.
+
+The code keeps its older names: what players see as a continent is a `world` there, and a province is a `continent`.
 
 | File in `scripts/run/` | Job |
 |---|---|
 | `campaign.gd` | The run: map generation, gold, army, shops, enemy strength, saving. **Most balance numbers are constants at the top** |
-| `world_atlas.gd` | The worlds: continents, their layout, order and bosses |
+| `world_atlas.gd` | The continents: provinces, their layout, order and bosses |
 | `objective.gd` | The five objectives and the boss fight: text, turn limits, rewards |
 | `mission.gd` | Rules of a battle with an objective. Extends `Match` |
 | `skirmish.gd` | Rules of an online battle: deathmatch, uplink, capture the egg and sabotage, for 2 to 6 players. Extends `Match`. `skirmish_view.gd` shows its objectives |
@@ -18,12 +20,11 @@ A run crosses one of three made-up worlds, alone or with a friend. Each world ha
 
 ## Rules worth knowing
 
-- Every path across a continent has seven stops. Two rows are a ranch beside a tech shop, open to every path: one after two or three stops, one just before the boss. The other five stops are fights or mysteries.
+- Every path across a province has seven stops. Two rows are a ranch beside a tech shop, open to every path: one after two or three stops, one just before the boss. The other five stops are fights or mysteries.
 - One in five of those is a mystery, at most one in a row and never in the first. It turns out to be a scene with choices (60%), a fight that pays 20 gold extra (30%) or a shop (10%). The chances are constants in `campaign.gd`.
-- Each scene has one line that depends on the world (`WORLD_LINES` in `mystery.gd`), to follow the story in `story.md`. In Ossara it never names Mother.
 - A scene shows the odds of each choice. What comes of it is settled by the run's seed, so reloading doesn't change it. In co-op each player chooses for their own army.
 - A dino that falls comes back wounded (half flesh). If it falls again while wounded it is gone. Ranches heal for 10 gold; beating a boss heals everyone.
-- Winning an egg rescue also gives each player a random dino, or its price in gold if their army is full. It costs at most 30 gold on the first continent, 40 on the second and 50 on the third (`HATCH_MOST` in `campaign.gd`), and can be any kind after that.
+- Winning an egg rescue also gives each player a random dino, or its price in gold if their army is full. It costs at most 30 gold on the first province, 40 on the second and 50 on the third (`HATCH_MOST` in `campaign.gd`), and can be any kind after that.
 - Losing a fight costs one of three lives and pays 30 gold. You move on, except from a boss, which has to be beaten.
 - Killing every enemy wins any fight. All of them are there from the start, except when defending, where more land in waves and have to be killed too.
 - Defending puts you around a command post in the middle of the map. The enemy lands four or five steps outside your camp, on one side or two, and more come on turns 2 to 5, each time from another side. A red marker shows where and when the next group lands. The numbers are constants in `mission.gd`.
@@ -37,6 +38,7 @@ A run crosses one of three made-up worlds, alone or with a friend. Each world ha
 - Players can name their dinos. A name is `name` in the dino's roster entry; without one it goes by its kind. `Fighter.clean_name` says what a name can be, `Fighter.name_of` what to call a dino, and `Campaign.rename` names one. In co-op it is the action `rename`, at the map or a stop, for a player's own dinos only. Army entries for online battles can have a name too, which the host cleans.
 - With a Hatchery, an egg gives a choice of two dinos, which has to be made before going on. With the Black Market, tech shops have one more attachment, at tier II for 40 gold.
 - Sides take turns to activate a dino. A side with none left waits while the other finishes; nobody starts again until every dino on every side has been activated. Then a new turn starts and the next side goes first. It is the same in the campaign and in online battles (`_go_on` in `match.gd`).
+- A boss acts every time its side has a go, before the escort whose go it is, and goes on when its escorts are done. A stun costs it one of those goes. Each of its blows does only part of its damage to make up for that (`BOSS_BLOW` in `campaign.gd`).
 - The run saves after every step on the map. Quitting during a fight restarts that fight.
 
 ## The battle map
@@ -54,7 +56,7 @@ W, A, S and D move the view and the scroll wheel zooms towards the mouse. If a d
 
 ## Biomes
 
-Each continent's `biome` in `world_atlas.gd` chooses how its battlefields look. It changes nothing else: every biome has the same five kinds of ground, with the same rules. Continents without one use the meadow. Online battles get one at random for every map. Every world has them in the same order: meadow, desert, frozen, jungle, volcano, mushroom, scrap.
+Each province's `biome` in `world_atlas.gd` chooses how its battlefields look. It changes nothing else: every biome has the same five kinds of ground, with the same rules. Provinces without one use the meadow. Online battles get one at random for every map. Every continent has them in the same order: meadow, desert, frozen, jungle, volcano, mushroom, scrap.
 
 | Biome | Ossara | Gondra | Velucia | Trees are |
 |---|---|---|---|---|
@@ -74,7 +76,7 @@ To add a biome, add its five tiles to `assets/models/terrain/source/build_biomes
 blender -b --factory-startup --python assets/models/terrain/source/build_biomes.py -- desert
 ```
 
-## Changing a world
+## Changing a continent
 
 Edit its entry in `world_atlas.gd`, then rebuild its coastline:
 
@@ -82,19 +84,19 @@ Edit its entry in `world_atlas.gd`, then rebuild its coastline:
 godot --headless --path . --script tools/build_worlds.gd -- ossara
 ```
 
-Each continent is a plate. Where two meet, both coasts follow the same torn line, so they fit together as if they had drifted apart. `LANDS` in the tool gives each continent its peninsulas (`arms`), `gulfs` and island chains (`arcs`), in map units, and `STYLES` says how ragged the coasts and how wide the straits are. Continents with the same `mass` share a border instead of a strait.
+Each province is a plate. Where two meet, both coasts follow the same torn line, so they fit together as if they had drifted apart. `LANDS` in the tool gives each province its peninsulas (`arms`), `gulfs` and island chains (`arcs`), in map units, and `STYLES` says how ragged the coasts and how wide the straits are. Provinces with the same `mass` share a border instead of a strait.
 
-There is always land around the stops and every path between them. The tool prints `AT SEA` if two continents are too close together for that. The same settings always give the same world.
+There is always land around the stops and every path between them. The tool prints `AT SEA` if two provinces are too close together for that. The same settings always give the same continent.
 
-Up close, a continent is turned so that its route runs across the screen, whatever its `heading`.
+Up close, a province is turned so that its route runs across the screen, whatever its `heading`.
 
-Rebuilding moves the stops, so runs already saved in that world will look different.
+Rebuilding moves the stops, so runs already saved in that continent will look different.
 
 ## Story
 
 `scripts/run/story.gd` has the words and `scripts/ui/story_screen.gd` shows them over whatever is open, each with a picture from `assets/story`. `docs/story.md` has the outline.
 
-Pages come up when a run starts, on reaching each continent, before each boss (once, not on a second try) and when a run ends. How often each world has been lost, and which are won, is kept in `user://story.save`, for the words that open the next run. Co-op always shows the first opening, so that both players read the same.
+Three moments are told on each continent: when a run starts, after one chosen boss (`"after"` in `MOMENTS`, never the last), and when it is won. Nothing is told on reaching a province, before a boss or on losing, and every run opens the same way. How often each continent has been lost, and which are won, is still kept in `user://story.save`, ready for opening the continents in order.
 
 ## Co-op
 

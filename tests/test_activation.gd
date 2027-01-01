@@ -173,6 +173,22 @@ func _test_cycling() -> void:
 	_expect(game.turn == 2 and game.side == 0 and not game.fighters[1].stunned, "stunned, it misses one")
 	game.apply({"type": "end", "unit": 0}, 0)
 	_expect(game.turn == 3 and game.fighters[1].ready, "and only one")
+	# A boss acts whenever its side has a go, before the dino whose go it is.
+	game = _stage(five.slice(0, 3), two, 1, "boss")
+	game.fighters[3].boss = true
+	_expect(_order(game) == ["0:0", "1:3", "1:4", "0:1", "1:3", "0:2"], "a boss acts every time")
+	_expect(game.turn == 2 and _order(game) == ["1:3", "1:4", "0:0", "1:3", "0:1", "1:3", "0:2"], "and when it goes first")
+	game = _stage(two.slice(0, 1), five.slice(0, 3), 1, "boss")
+	game.fighters[1].boss = true
+	_expect(_order(game) == ["0:0", "1:1", "1:2", "1:1", "1:3"], "and with more escorts than you have dinos")
+	game = _stage(two.slice(0, 1), five.slice(0, 1), 1, "boss")
+	game.fighters[1].boss = true
+	_expect(_order(game) == ["0:0", "1:1"] and game.turn == 2, "alone against one it gets one")
+	game = _stage(five.slice(0, 3), two, 1, "boss")
+	game.fighters[3].boss = true
+	_expect(game.check({"type": "end", "unit": 4}, 1) != "" and game.order().map(func(who: Array) -> int: return who[0]) == [0, 1], "the order is known")
+	game.fighters[3].stunned = true
+	_expect(_order(game) == ["0:0", "1:4", "0:1", "1:3", "0:2"] and not game.fighters[3].stunned, "a stun costs it one go")
 	# Half-way through can be saved and sent.
 	game = _stage(five, two, 1, "defend")
 	for i in 5:

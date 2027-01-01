@@ -23,6 +23,9 @@ const FOOTER := 602.0
 const STAR_FEET := 620.0
 const STAR_HIGHEST := 20.0
 const STAR_TOP := 70.0
+# How far left of the others a boss with parts of its own stands: the tips of Ironhorn's horns
+# reach the edge of the page.
+const STAR_ASIDE := 24.0
 
 var run: Campaign
 # Whether the title is showing.
@@ -61,8 +64,6 @@ var _notice := Label.new()
 var _naming := {}
 # Shows the page's dinos again, for a new name.
 var _redraw := Callable()
-# A boss has fallen, so the next map is of a new continent.
-var _arriving := false
 # How the run ended has been told.
 var _end_told := false
 
@@ -107,7 +108,7 @@ func _ready() -> void:
 
 func _process(_delta: float) -> void:
 	if _map_page.visible:
-		_view_button.text = "World view" if _map.focus != -1 else "Back to continent"
+		_view_button.text = "Continent view" if _map.focus != -1 else "Back to province"
 
 
 func _open(page: Control) -> void:
@@ -135,7 +136,6 @@ func show_title(message := "") -> void:
 	Sound.music("title")
 	_coop = false
 	_result = {}
-	_arriving = false
 	story.dismiss()
 	set_notice("")
 	_open(_page)
@@ -149,7 +149,7 @@ func show_title(message := "") -> void:
 	var title := Rig.heading(column, "Dino-\nStrike", 112)
 	title.add_theme_constant_override("line_spacing", -42)
 	Rig.stripes(column, Rect2(0, 0, 0, 14))
-	Rig.wrapped(column, message if message != "" else "Fight across seven continents.", 17)
+	Rig.wrapped(column, message if message != "" else "Fight across seven provinces.", 17)
 	var saved := Campaign.load_save()
 	if saved != null:
 		var go_on := _title_button(column, "Continue", _resume.bind(saved), true)
@@ -177,9 +177,9 @@ func _title_button(column: Container, text: String, action: Callable, primary :=
 func show_starters() -> void:
 	_open(_page)
 	var top := Rig.header(_page)
-	Rig.heading(top, "Choose a world and an army" if not _coop or _me == 0 else "Choose an army", 36)
+	Rig.heading(top, "Choose a continent and an army" if not _coop or _me == 0 else "Choose an army", 36)
 	if _coop and _me != 0:
-		Rig.label(top, "%s picks the world." % _names[0], 16, Rig.SOFT)
+		Rig.label(top, "%s picks the continent." % _names[0], 16, Rig.SOFT)
 	elif not _coop and Campaign.load_save() != null:
 		Rig.label(top, "This replaces the run you have saved.", 16, Rig.RED)
 	Rig.space(top)
@@ -248,7 +248,7 @@ func _start(starter: String) -> void:
 	run = Campaign.begin([starter], randi(), _world)
 	run.save()
 	show_map()
-	story.tell([Story.opening(_world, starter, Story.record()), Story.arrival(run)])
+	story.tell([Story.opening(_world)])
 
 
 # Carry on from wherever the save was made.
@@ -308,7 +308,7 @@ func show_shared(p_run: Campaign, message: Dictionary, me: int, names: Array) ->
 	else:
 		show_map()
 	if starting:
-		story.tell([Story.opening(run.world_id, "", {"losses": {}, "won": {}}), Story.arrival(run)])
+		story.tell([Story.opening(run.world_id)])
 
 
 func _vote(choice: int) -> void:
@@ -330,7 +330,7 @@ func show_map() -> void:
 	Sound.travel(run.continent)
 	_open(_map_page)
 	_place_notice(Vector2(1260, 574), HORIZONTAL_ALIGNMENT_RIGHT)
-	_fill_top(_map_top, run.land()["name"], "Continent %d of %d" % [run.continent + 1, run.world.size()])
+	_fill_top(_map_top, run.land()["name"], "Province %d of %d" % [run.continent + 1, run.world.size()])
 	Rig.button(_map_top, "Leave" if _coop else "Main menu", _leave_run).custom_minimum_size.x = 130
 	_centre_row(_map_top)
 	_redraw = _fill_map_army
@@ -344,9 +344,6 @@ func show_map() -> void:
 	_map.open(run)
 	_set_hint("")
 	_end_told = false
-	if _arriving:
-		_arriving = false
-		story.tell([Story.arrival(run)])
 
 
 func _fill_map_army() -> void:
@@ -503,14 +500,13 @@ func _show_event() -> void:
 	picture.texture = load("res://assets/story/mystery_%s.webp" % run.stop()["event"])
 	Rig.fill_picture(_page, picture)
 	var top := Rig.header(_page)
-	_fill_top(top, "Mystery", "%s, continent %d of %d" % [run.land()["name"], run.continent + 1, run.world.size()])
+	_fill_top(top, "Mystery", "%s, province %d of %d" % [run.land()["name"], run.continent + 1, run.world.size()])
 	_centre_row(top)
 	var column := Rig.plate(_page, Rect2(EDGE, 96, 560, 604), 24.0)
 	column.add_theme_constant_override("separation", 10)
 	Rig.heading(column, scene["name"], 46)
 	Rig.stripes(column, Rect2(0, 0, 0, 12))
 	Rig.wrapped(column, scene["text"], 17, Rig.TEXT)
-	Rig.wrapped(column, Mystery.WORLD_LINES[run.stop()["event"]][run.world_id], 17, Rig.GOLD)
 	Rig.space(column)
 	var chosen: int = run.shop()["chosen"]
 	if chosen == -1:
@@ -663,7 +659,8 @@ func show_result(result: Dictionary) -> void:
 		_show_end()
 		if not _end_told:
 			_end_told = true
-			story.tell([Story.ending(run)])
+			if run.won:
+				story.tell([Story.ending(run.world_id)])
 			if run.saves and not _coop:
 				Story.note_end(run)
 	elif not run.spoils.is_empty():
@@ -759,6 +756,8 @@ func _show_star(id: String, gear: Dictionary, look := "") -> void:
 		scaled = (STAR_FEET - STAR_TOP) / reach
 	var tall := 923.0 * scaled
 	var left := 64.0 + 850.0 * (1.0 - scaled)
+	if look in GearRig.BOSS_PARTS:
+		left -= STAR_ASIDE
 	var shadow := TextureRect.new()
 	shadow.texture = _shadow()
 	shadow.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
@@ -823,7 +822,7 @@ func _list_fallen(fallen: Array) -> String:
 
 # A boss has fallen: what it cost, and the upgrades to pick from.
 func _show_spoils(result: Dictionary) -> void:
-	_arriving = true
+	story.tell_fall(run, run.continent - 1)
 	_open(_page)
 	# Only a strip shows above the upgrades: the part with the ground.
 	_backdrop(true, run.continent - 1).position.y = -330
@@ -834,8 +833,8 @@ func _show_spoils(result: Dictionary) -> void:
 	var top := HBoxContainer.new()
 	column.add_child(top)
 	Rig.heading(top, "%s is won" % run.land(run.continent - 1)["name"], 52)
-	Rig.wrapped(column, "%s has fallen. %s" % [boss[1], Story.aftermath(run, run.continent - 1)], 17, Rig.TEXT)
-	Rig.wrapped(column, "Your dinos are healed. Next: %s, continent %d of %d." % [run.land()["name"], run.continent + 1, run.world.size()], 16)
+	Rig.wrapped(column, "%s has fallen." % boss[1], 17, Rig.TEXT)
+	Rig.wrapped(column, "Your dinos are healed. Next: %s, province %d of %d." % [run.land()["name"], run.continent + 1, run.world.size()], 16)
 	if not result.is_empty():
 		Rig.space(top)
 		Rig.heading(top, "+%d gold" % result["gold"], 32, Rig.GOLD)
@@ -887,7 +886,7 @@ func _show_end() -> void:
 	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	title.add_theme_constant_override("line_spacing", -22)
 	Rig.stripes(column, Rect2(0, 0, 0, 14))
-	Rig.wrapped(column, "%s has fallen, and every continent with it." % run.land()["boss"][1] if run.won
+	Rig.wrapped(column, "%s has fallen, and every province with it." % run.land()["boss"][1] if run.won
 			else "%s fell in %s." % ["Your armies" if _coop else "Your army", run.land()["name"]], 18, Rig.TEXT)
 	Rig.wrapped(column, "Fights won: %d\nArmy upgrades: %d" % [run.fights_won, _upgrades().size()], 17)
 	Rig.space(column)
@@ -900,7 +899,7 @@ func _show_end() -> void:
 func _shop_page(title: String, info: String) -> void:
 	_open(_page)
 	var top := Rig.header(_page)
-	_fill_top(top, title, "%s, continent %d of %d" % [run.land()["name"], run.continent + 1, run.world.size()])
+	_fill_top(top, title, "%s, province %d of %d" % [run.land()["name"], run.continent + 1, run.world.size()])
 	var done: Button
 	if not _coop:
 		done = Rig.button(top, "Leave", func() -> void:

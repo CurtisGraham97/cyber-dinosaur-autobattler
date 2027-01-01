@@ -6,6 +6,7 @@ shots_beats.gd    openings, lost runs, Mother, endings
 shots_mystery.gd  the 12 mystery stops   mystery_<id in mystery.gd>
 shots_win.gd      winning online         win_<side, as in Unit.SIDE_COLORS>
 shots_back.gd     empty battlefields for the pages after a fight   back_<biome>_<won or lost>
+shots_fall.gd     three bosses just after they fall   fall_<world>_<1 to 7>
 shoot.gd          takes them
 
 To make them again, copy the game somewhere else, copy these scripts into its top folder, run

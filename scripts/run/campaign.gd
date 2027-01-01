@@ -94,10 +94,14 @@ const ENEMY_MAX := 10
 const ENEMY_GEAR_MAX := 0.5
 # Bosses: how much stronger they are than a normal dino of their kind, to start with and per
 # continent, and the share of a normal enemy that comes with them.
-const BOSS_HEALTH := 70.0
-const BOSS_HEALTH_STEP := 50.0
+const BOSS_HEALTH := 90.0
+const BOSS_HEALTH_STEP := 58.0
 const BOSS_ATTACK := 15.0
 const BOSS_ATTACK_STEP := 4.0
+# The share of its damage a boss does, guns included. It is small because a boss acts every time the
+# enemy has a go, several times a turn. Much more and nobody gets past the later ones.
+const BOSS_BLOW := 0.3
+const BOSS_BLOW_STEP := -0.02
 const BOSS_ESCORT := 0.5
 
 var world_id := "ossara"
@@ -490,7 +494,8 @@ func make_wave() -> Array[Dictionary]:
 		var base := Catalog.get_type(info[0])
 		wave.push_front({"id": info[0], "hex": Vector2i.ZERO, "gear": WorldAtlas.BOSS_GEAR[continent].duplicate(), "power": 1.0, "boss": true, "name": info[1],
 				"health": (BOSS_HEALTH + BOSS_HEALTH_STEP * continent) * (1.0 if players == 1 else COOP_BOSS) / base["hp"],
-				"might": (BOSS_ATTACK + BOSS_ATTACK_STEP * continent) / Catalog.best_attack(info[0])})
+				"might": (BOSS_ATTACK + BOSS_ATTACK_STEP * continent) / Catalog.best_attack(info[0]),
+				"blow": BOSS_BLOW + BOSS_BLOW_STEP * continent})
 	return wave
 
 
